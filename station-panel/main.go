@@ -733,15 +733,28 @@ func apiLLMTest(w http.ResponseWriter, r *http.Request) {
 		req.MaxTokens = 64
 	}
 	url := strings.TrimRight(req.BaseURL, "/")
-	if !strings.HasSuffix(url, "/chat/completions") {
-		url += "/chat/completions"
-	}
-	payload := map[string]interface{}{
-		"model":      req.Model,
-		"max_tokens": req.MaxTokens,
-		"messages": []map[string]string{
-			{"role": "user", "content": "Ответь одним коротким словом: тест связи."},
-		},
+	var payload map[string]interface{}
+	isResponses := req.API == "responses"
+	if isResponses {
+		if !strings.HasSuffix(url, "/responses") {
+			url += "/responses"
+		}
+		payload = map[string]interface{}{
+			"model":             req.Model,
+			"max_output_tokens": req.MaxTokens,
+			"input":             "Ответь одним коротким словом: тест связи.",
+		}
+	} else {
+		if !strings.HasSuffix(url, "/chat/completions") {
+			url += "/chat/completions"
+		}
+		payload = map[string]interface{}{
+			"model":      req.Model,
+			"max_tokens": req.MaxTokens,
+			"messages": []map[string]string{
+				{"role": "user", "content": "Ответь одним коротким словом: тест связи."},
+			},
+		}
 	}
 	pb, _ := json.Marshal(payload)
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -776,7 +789,34 @@ func apiLLMTest(w http.ResponseWriter, r *http.Request) {
 	reply := ""
 	var parsed map[string]interface{}
 	if json.Unmarshal(body, &parsed) == nil {
-		if choices, ok := parsed["choices"].([]interface{}); ok && len(choices) > 0 {
+		if isResponses {
+			if c, ok := parsed["output_text"].(string); ok {
+				reply = c
+			}
+			if reply == "" {
+				if output, ok := parsed["output"].([]interface{}); ok {
+					var parts []string
+					for _, item := range output {
+						im, ok := item.(map[string]interface{})
+						if !ok {
+							continue
+						}
+						if content, ok := im["content"].([]interface{}); ok {
+							for _, part := range content {
+								pm, ok := part.(map[string]interface{})
+								if !ok {
+									continue
+								}
+								if text, ok := pm["text"].(string); ok && text != "" {
+									parts = append(parts, text)
+								}
+							}
+						}
+					}
+					reply = strings.Join(parts, " ")
+				}
+			}
+		} else if choices, ok := parsed["choices"].([]interface{}); ok && len(choices) > 0 {
 			if cm, ok := choices[0].(map[string]interface{}); ok {
 				if msg, ok := cm["message"].(map[string]interface{}); ok {
 					if c, ok := msg["content"].(string); ok {

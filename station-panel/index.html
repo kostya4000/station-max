@@ -301,18 +301,18 @@ pre{background:var(--pre-bg);border:1px solid var(--line);border-radius:10px;pad
   <h2>LLM и API-ключи</h2>
   <div class="card" style="margin-bottom:12px">
     <div class="small-note">
-      Настроен <b>OpenCode Go API</b> (<span class="mono">https://opencode.ai/inference/go/v1</span>), модель <span class="mono">deepseek-v4.1-flash</span>.
-      Вставьте API-ключ из <a href="https://opencode.ai/console" target="_blank" rel="noopener">opencode.ai/console</a> в любое поле «API ключ» — он автоматически подставится во второй блок.
-      Затем нажмите «Сохранить llm.json» (мост перезапустится) и «Проверить подключение».
+      Выберите провайдера в блоке <b>«Ассистент»</b> и/или <b>«Персона»</b>: <b>OpenCode Go</b>, <b>Google Gemini</b>, <b>OpenAI</b>, <b>xAI Grok</b>, <b>DeepSeek</b>, <b>OpenRouter</b> (Claude, Gemini, GPT и др.), локальные <b>Ollama / LM Studio</b> или любой другой OpenAI-совместимый endpoint (включая Claude через прокси). При смене провайдера Base URL, модель, API тип и <span class="mono">chat_parameters</span> подставляются автоматически — остаётся указать API-ключ. <b>«Сохранить llm.json»</b> перезапустит мост. Ключ автоматически синхронизируется между блоками, только если в них выбран один и тот же провайдер.
     </div>
   </div>
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(360px,1fr))">
     <div class="card">
       <h3>Ассистент — «Алиса, подскажи …»</h3>
+      <label class="field"><span>Провайдер</span><select id="a_provider" onchange="llmProviderChanged('assistant')"></select></label>
+      <div class="small-note" id="a_provider_hint" style="margin:-6px 0 10px"></div>
       <label class="field"><span>Base URL</span><input id="a_base_url" placeholder="https://opencode.ai/inference/go/v1"></label>
       <label class="field"><span>Модель</span><input id="a_model" placeholder="deepseek-v4.1-flash"></label>
       <label class="field"><span>API тип</span><select id="a_api"><option value="chat_completions">chat_completions</option><option value="responses">responses</option></select></label>
-      <label class="field"><span>API ключ OpenCode</span><input id="a_api_key" type="password" autocomplete="off" placeholder="вставьте ключ сюда"></label>
+      <label class="field"><span id="a_api_key_label">API ключ</span><input id="a_api_key" type="password" autocomplete="off" placeholder="вставьте ключ сюда"></label>
       <label class="field"><span>Max output tokens</span><input id="a_max" type="number"></label>
       <label class="field"><span>chat_parameters (JSON)</span><textarea id="a_params" rows="3">{}</textarea></label>
       <div class="row">
@@ -323,10 +323,12 @@ pre{background:var(--pre-bg);border:1px solid var(--line);border-radius:10px;pad
     </div>
     <div class="card">
       <h3>Персона — «Алиса, слышь …»</h3>
+      <label class="field"><span>Провайдер</span><select id="l_provider" onchange="llmProviderChanged('llm')"></select></label>
+      <div class="small-note" id="l_provider_hint" style="margin:-6px 0 10px"></div>
       <label class="field"><span>Base URL</span><input id="l_base_url" placeholder="https://opencode.ai/inference/go/v1"></label>
       <label class="field"><span>Модель</span><input id="l_model" placeholder="deepseek-v4.1-flash"></label>
       <label class="field"><span>API тип</span><select id="l_api"><option value="chat_completions">chat_completions</option><option value="responses">responses</option></select></label>
-      <label class="field"><span>API ключ OpenCode</span><input id="l_api_key" type="password" autocomplete="off" placeholder="вставьте ключ сюда"></label>
+      <label class="field"><span id="l_api_key_label">API ключ</span><input id="l_api_key" type="password" autocomplete="off" placeholder="вставьте ключ сюда"></label>
       <label class="field"><span>Max output tokens</span><input id="l_max" type="number"></label>
       <label class="field"><span>chat_parameters (JSON)</span><textarea id="l_params" rows="3">{}</textarea></label>
       <div class="row">
@@ -710,14 +712,158 @@ if(themeMedia){
   else if(themeMedia.addListener) themeMedia.addListener(onSchemeChange);
 }
 let cfgCache = null, logTimer = null, lastSharedKey = '';
+const LLM_PROVIDERS = {
+  opencode: {
+    label:'OpenCode Go',
+    base_url:'https://opencode.ai/inference/go/v1',
+    model:'deepseek-v4.1-flash',
+    api:'chat_completions',
+    params:{reasoning_effort:'none'},
+    keyLabel:'API ключ OpenCode',
+    keyPlaceholder:'ключ из opencode.ai/console',
+    hint:'OpenCode Go: ключ из opencode.ai/console. Для этого endpoint автоматически добавляются User-Agent и x-opencode-session.'
+  },
+  gemini: {
+    label:'Google Gemini (OpenAI-совместимый API)',
+    base_url:'https://generativelanguage.googleapis.com/v1beta/openai',
+    model:'gemini-2.5-flash',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ Google Gemini',
+    keyPlaceholder:'ключ из aistudio.google.com/apikey',
+    hint:'Официальный OpenAI-совместимый endpoint Google Gemini. Ключ — из Google AI Studio.'
+  },
+  gemini_proxy: {
+    label:'Gemini через локальный прокси (:20128)',
+    base_url:'http://127.0.0.1:20128/v1',
+    model:'gemini-2.5-flash',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ прокси (если требуется)',
+    keyPlaceholder:'обычно можно оставить пустым',
+    hint:'OpenAI-совместимый прокси Gemini на станции — вариант из исходного llm_backup.json (http://127.0.0.1:20128/v1).'
+  },
+  openai: {
+    label:'OpenAI',
+    base_url:'https://api.openai.com/v1',
+    model:'gpt-4o',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ OpenAI',
+    keyPlaceholder:'sk-...',
+    hint:'Ключ из platform.openai.com/api-keys. Для reasoning-моделей при необходимости выберите API responses или добавьте chat_parameters.'
+  },
+  xai: {
+    label:'xAI Grok',
+    base_url:'https://api.x.ai/v1',
+    model:'grok-4.5',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ xAI',
+    keyPlaceholder:'xai-...',
+    hint:'Ключ из console.x.ai.'
+  },
+  deepseek: {
+    label:'DeepSeek',
+    base_url:'https://api.deepseek.com/v1',
+    model:'deepseek-chat',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ DeepSeek',
+    keyPlaceholder:'sk-...',
+    hint:'Ключ из platform.deepseek.com/api_keys.'
+  },
+  openrouter: {
+    label:'OpenRouter (Claude, Gemini, GPT и др.)',
+    base_url:'https://openrouter.ai/api/v1',
+    model:'anthropic/claude-sonnet-4',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ OpenRouter',
+    keyPlaceholder:'sk-or-...',
+    hint:'Единый OpenAI-совместимый шлюз к Claude, Gemini, GPT, DeepSeek и другим моделям. Ключ — из openrouter.ai/keys.'
+  },
+  ollama: {
+    label:'Ollama (локально)',
+    base_url:'http://127.0.0.1:11434/v1',
+    model:'qwen2.5:7b',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ (необязательно)',
+    keyPlaceholder:'можно оставить пустым',
+    hint:'Локальный Ollama на станции или в LAN; API-ключ обычно не нужен.'
+  },
+  lmstudio: {
+    label:'LM Studio / vLLM (локально)',
+    base_url:'http://127.0.0.1:1234/v1',
+    model:'local-model',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ (необязательно)',
+    keyPlaceholder:'можно оставить пустым',
+    hint:'Локальный OpenAI-совместимый сервер (LM Studio, vLLM и т.п.).'
+  },
+  custom: {
+    label:'Другой OpenAI-совместимый endpoint',
+    base_url:'',
+    model:'',
+    api:'chat_completions',
+    params:{},
+    keyLabel:'API ключ',
+    keyPlaceholder:'если требуется',
+    hint:'Укажите Base URL (обычно .../v1), модель и API-ключ вашего провайдера или прокси (Anthropic Claude через прокси, корпоративный шлюз и т.п.).'
+  }
+};
+function llmProviderPrefix(which){ return which==='assistant' ? 'a' : 'l'; }
+function initLLMProviderSelects(){
+  const html=Object.entries(LLM_PROVIDERS).map(([id,p])=>`<option value="${escHtml(id)}">${escHtml(p.label)}</option>`).join('');
+  ['a_provider','l_provider'].forEach(id=>{
+    const el=$(id); if(el && el.dataset.built!=='1'){ el.innerHTML=html; el.dataset.built='1'; }
+  });
+}
+function inferLLMProvider(baseURL){
+  const u=String(baseURL||'').toLowerCase();
+  if(u.includes('opencode.ai')) return 'opencode';
+  if(u.includes('127.0.0.1:20128') || u.includes('localhost:20128')) return 'gemini_proxy';
+  if(u.includes('generativelanguage.googleapis.com')) return 'gemini';
+  if(u.includes('api.openai.com')) return 'openai';
+  if(u.includes('api.x.ai')) return 'xai';
+  if(u.includes('api.deepseek.com')) return 'deepseek';
+  if(u.includes('openrouter.ai')) return 'openrouter';
+  if(u.includes(':11434')) return 'ollama';
+  if(u.includes(':1234')) return 'lmstudio';
+  return 'custom';
+}
+function applyLLMProvider(which, id, resetFields){
+  const pfx=llmProviderPrefix(which);
+  const pid=LLM_PROVIDERS[id] ? id : 'custom';
+  const p=LLM_PROVIDERS[pid];
+  const sel=$(pfx+'_provider'); if(sel) sel.value=pid;
+  if(resetFields){
+    const set=(suffix,val)=>{ const el=$(pfx+'_'+suffix); if(el) el.value=val; };
+    set('base_url',p.base_url); set('model',p.model); set('api',p.api||'chat_completions'); set('params',JSON.stringify(p.params||{}));
+    const key=$(pfx+'_api_key'); if(key) key.value='';
+    const testEl=$(pfx+'_test'); if(testEl) testEl.textContent='';
+  }
+  const kl=$(pfx+'_api_key_label'); if(kl) kl.textContent=p.keyLabel||'API ключ';
+  const keyInput=$(pfx+'_api_key'); if(keyInput) keyInput.placeholder=p.keyPlaceholder||'вставьте ключ сюда';
+  const hint=$(pfx+'_provider_hint'); if(hint) hint.textContent=p.hint||'';
+}
+function llmProviderChanged(which){
+  const pfx=llmProviderPrefix(which);
+  const sel=$(pfx+'_provider');
+  if(sel) applyLLMProvider(which, sel.value, true);
+}
 function syncLLMKeys(){
   const a=$('a_api_key'), l=$('l_api_key'); if(!a||!l||a.dataset.synced==='1') return;
   a.dataset.synced='1'; l.dataset.synced='1';
-  const bind=(src,dst)=>src.addEventListener('input',()=>{
+  const bind=(src,dst,srcP,dstP)=>src.addEventListener('input',()=>{
+    if(!srcP || !dstP || srcP.value!==dstP.value) return;
     if(!dst.value || dst.value===lastSharedKey) dst.value=src.value;
     lastSharedKey=src.value;
   });
-  bind(a,l); bind(l,a);
+  bind(a,l,$('a_provider'),$('l_provider'));
+  bind(l,a,$('l_provider'),$('a_provider'));
 }
 function toast(msg, kind=''){ const d=document.createElement('div'); d.className='toast '+kind; d.textContent=msg; $('toast').appendChild(d); setTimeout(()=>d.remove(), 3500); }
 async function api(path, opts={}){
@@ -1227,9 +1373,12 @@ async function switchStream(mode){ try{ const r=await post('/api/stream',{mode})
 function fillLLM(d){
   const set=(id,v)=>{ const el=$(id); if(el) el.value=v??''; };
   const p=d.llm||{};
+  initLLMProviderSelects();
   syncLLMKeys();
   set('a_base_url',p.assistant_base_url); set('a_model',p.assistant_model); set('a_api',p.assistant_api||'chat_completions'); set('a_api_key',p.assistant_api_key); set('a_max',p.assistant_max_output_tokens||4096); set('a_params',JSON.stringify(p.assistant_chat_parameters||{}));
   set('l_base_url',p.llm_base_url); set('l_model',p.llm_model); set('l_api',p.llm_api||'chat_completions'); set('l_api_key',p.llm_api_key); set('l_max',p.llm_max_output_tokens||400); set('l_params',JSON.stringify(p.llm_chat_parameters||{}));
+  applyLLMProvider('assistant',inferLLMProvider(p.assistant_base_url),false);
+  applyLLMProvider('llm',inferLLMProvider(p.llm_base_url),false);
   lastSharedKey = p.llm_api_key || p.assistant_api_key || '';
   $('runtimeEnv').value = d.runtime_env||'';
   $('promptPodskazhi').value = (d.prompts||{}).podskazhi||'';

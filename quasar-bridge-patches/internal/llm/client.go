@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -62,6 +63,15 @@ var serviceMarkup = regexp.MustCompile(`(?i)(?:</?[|｜]|<\s*/?\s*(?:[\w.-]+:)?(
 
 // ValidateAnswer rejects service markup rather than speaking unexecuted calls
 // or internal reasoning. Structured planning bypasses this speech check.
+func isOpenCodeEndpoint(baseURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return strings.Contains(strings.ToLower(baseURL), "opencode.ai")
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
+}
+
 // SetServiceHeaders adds stable client identity headers. OpenCode's Go
 // subscription endpoint requires a per-client session ID for chat requests.
 func SetServiceHeaders(req *http.Request, apiKey string) {
@@ -139,7 +149,11 @@ func (c *Client) chatCompletions(ctx context.Context, messages []Message, struct
 	request := map[string]any{
 		"model": c.Model, "messages": messages, "stream": false,
 		"temperature": 0, "max_tokens": 1024,
-		"chat_template_kwargs": map[string]any{"enable_thinking": false},
+	}
+	// OpenCode Go expects its thinking switch; other OpenAI-compatible providers
+	// may reject unknown request fields, so send it only for OpenCode.
+	if isOpenCodeEndpoint(c.BaseURL) {
+		request["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 	}
 	if structured {
 		request["response_format"] = map[string]string{"type": "json_object"}

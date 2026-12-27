@@ -33,7 +33,7 @@
 * 🧠 **Модульная нейросетевая подсистема (Multi-LLM & Горячие промты):** Полная независимость от конкретного провайдера нейросетей. Подключение любых моделей через OpenAI-совместимый API (Grok, ChatGPT, Claude, Gemini, DeepSeek, локальные Ollama / vLLM):
   * **Режим умного ассистента (*«Алиса, подскажи ...»*):** Структурированные ответы с поддержкой follow-up диалога (кольцо станции продолжает слушать уточнения).
   * **Режим альтернативной персоны (*«Алиса, слышь ...»*):** Дерзкий, саркастичный собеседник (по умолчанию настроен на Grok-4.5 roast persona).
-  * **OpenCode Go / кастомные OpenAI-совместимые endpoint’ы:** Для OpenCode Go (`/inference/go/v1`) мост и панель отправляют `User-Agent` и `x-opencode-session`; поддерживаются `chat_parameters` (например `reasoning_effort: none`) и раздельные лимиты токенов для ассистента и персоны.
+  * **OpenCode Go / Gemini / другие провайдеры в веб-панели:** В разделе «LLM и API» для ассистента и персоны можно выбрать провайдера из списка — **OpenCode Go, Google Gemini (OpenAI-совместимый API), Gemini через локальный прокси `:20128`, OpenAI, xAI Grok, DeepSeek, OpenRouter (Claude/Gemini/GPT), Ollama, LM Studio/vLLM или другой OpenAI-совместимый endpoint**. При смене провайдера Base URL, модель, API тип и `chat_parameters` подставляются автоматически; для OpenCode Go (`/inference/go/v1`) мост и панель отправляют `User-Agent` и `x-opencode-session`, поддерживаются `chat_parameters` (например `reasoning_effort: none`) и раздельные лимиты токенов для ассистента и персоны.
   * **Горячая смена системных промтов:** Промты вынесены в отдельные текстовые файлы (`configs/quasar-bridge/prompts/`), которые перечитываются на каждый запрос без перезапуска моста.
   * **Детекция шепота и адаптивный TTS:** Мост определяет, когда пользователь говорит шепотом, и автоматически переключает синтез речи в режим шепота (`whisper`) либо нужную эмоцию (`evil`, `neutral`).
 * 🎵 **AirPlay 2 и Spotify Connect:** Полноценный нативный ресивер **Apple AirPlay 2** (`shairport-sync` 5.6.2 + `nqptp` 1.2.9 PTP multiroom sync, Android NSD mDNS, двухсторонний мост громкости) и фоновый демон `librespot`.
@@ -388,9 +388,10 @@ Quasar Bridge поддерживает два варианта реализац�
 ## 8. Настройка независимой LLM-подсистемы и промтов
 
 Интеграция с нейросетями в Quasar Bridge полностью модульная и независима от кода:
-1. **Любой OpenAI-совместимый эндпоинт:** xAI (Grok), OpenAI (GPT-4o), Anthropic Claude (через proxy), Google Gemini (через compatibility endpoint), DeepSeek или локальные серверы (Ollama, vLLM, LM Studio).
+1. **Любой OpenAI-совместимый эндпоинт:** OpenCode Go, Google Gemini (через официальный OpenAI-совместимый endpoint или локальный прокси), xAI (Grok), OpenAI (GPT-4o), Anthropic Claude (через proxy/OpenRouter), DeepSeek или локальные серверы (Ollama, vLLM, LM Studio).
 2. **Раздельные профили моделей:** Для разных голосовых триггеров можно настраивать независимые модели, лимиты токенов и эндпоинты в `configs/quasar-bridge/llm.json`.
-3. **Горячая смена системных промтов:** Тексты промтов читаются с диска при каждом голосовом запросе. Любые правки файлов вступают в силу мгновенно без рестарта службы моста.
+3. **Выбор провайдера в веб-панели:** в разделе «LLM и API» у блоков «Ассистент» и «Персона» есть выпадающий список «Провайдер». При выборе OpenCode Go, Google Gemini, Gemini через локальный прокси `:20128`, OpenAI, xAI Grok, DeepSeek, OpenRouter, Ollama, LM Studio/vLLM или «Другой» автоматически заполняются Base URL, модель, API тип и `chat_parameters`; остаётся вставить API-ключ и нажать «Сохранить llm.json». Ключ синхронизируется между блоками только при одинаковом провайдере. После загрузки конфига провайдер определяется по Base URL.
+4. **Горячая смена системных промтов:** Тексты промтов читаются с диска при каждом голосовом запросе. Любые правки файлов вступают в силу мгновенно без рестарта службы моста.
 
 ### 8.1 Конфигурация `llm.json`
 Файл `/opt/quasar-bridge/llm.json` на сервере:
@@ -634,7 +635,7 @@ ssh -p 2222 root@<STATION_IP> 'chmod 755 /odm/bin/station-panel /odm/bin/start-p
 | **Система** | Автояркость LED по датчику освещённости (`ltr308als01`), ручная яркость, смена пароля, перезапуск моста/MediaDaemon, перезагрузка | `GET/POST /api/led`, `POST /api/password`, `POST /api/restart`, `POST /api/reboot` |
 | **Звук через HDMI** | Включение/выключение вывода звука на HDMI с сохранением состояния | `GET/POST /api/hdmi` |
 | **Коррекция звука** | Статус/режим/цель/headroom SY6045S, пресеты, калибровка по 7 микрофонам, сброс к стоку, график АЧХ | `GET/POST /api/roomcal` |
-| **LLM и API** | Два блока (`llm.json`): URL/модель/тип API/ключ/лимиты/`chat_parameters`, проверка подключения, сохранение с перезапуском моста | `GET/POST /api/config`, `POST /api/config/save`, `POST /api/llm/test` |
+| **LLM и API** | Два блока (`llm.json`): выбор провайдера (OpenCode Go / Gemini / Gemini-прокси :20128 / OpenAI / xAI / DeepSeek / OpenRouter / Ollama / LM Studio / другой), URL/модель/тип API/ключ/лимиты/`chat_parameters`, проверка подключения (chat_completions и responses), сохранение с перезапуском моста | `GET/POST /api/config`, `POST /api/config/save`, `POST /api/llm/test` |
 | **Конфиг моста / Промпты** | Редактирование `config.json`, `podskazhi.txt`, `slysh.txt` с валидацией и бэкапами | `GET/POST /api/config/save`, `POST /api/prompts/save` |
 | **Логи** | `bridge.log`, `conversations.jsonl`, `autostart.log`, `logcat` | `GET /api/logs` |
 
@@ -849,7 +850,7 @@ scp -P 2222 station-audio-share/audio_policy_configuration.xml root@<STATION_IP>
 
 ### OpenCode Go / OpenAI-совместимые заголовки
 
-`quasar-bridge-patches/internal/llm/client.go` и `internal/bridge/llm_stream.go` добавляют `User-Agent: quasar-bridge/1.0` и для хостов `opencode.ai` детерминированный `x-opencode-session` (SHA-256 от API-ключа). Пример `llm.json` (ключ вставьте свой, не коммитьте):
+`quasar-bridge-patches/internal/llm/client.go` и `internal/bridge/llm_stream.go` добавляют `User-Agent: quasar-bridge/1.0`, а для хостов `opencode.ai` — детерминированный `x-opencode-session` (SHA-256 от API-ключа) и `chat_template_kwargs: {"enable_thinking": false}`. Для остальных OpenAI-совместимых провайдеров (Gemini, OpenAI, xAI, DeepSeek, OpenRouter, Ollama и т.д.) необязательные поля OpenCode не отправляются. Пример `llm.json` для OpenCode Go (ключ вставьте свой, не коммитьте):
 
 ```json
 {
