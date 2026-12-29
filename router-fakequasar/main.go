@@ -31,6 +31,7 @@ var (
 	syncFile   string
 	modeFile   string
 	tokenFile  string
+	serviceIP  = "10.15.11.3"
 	upstreamIP = "213.180.193.230"
 	logger     = log.New(os.Stdout, "", log.LstdFlags)
 	// live DNS cache: host -> {ips, expires}
@@ -221,17 +222,41 @@ func otaBlockedPath(p string) bool {
 }
 
 
-func ensureFirewall() {
+func iptablesPath() string {
 	ipt := "/opt/sbin/iptables"
 	if _, err := os.Stat(ipt); err != nil {
-		ipt = "iptables"
+		return "iptables"
 	}
+	return ipt
+}
+
+func cleanupLegacyFirewall() {
+	ipt := iptablesPath()
+	oldIP := "10.15.11.2"
+	rules := [][]string{
+		{"-t", "mangle", "-D", "INPUT", "-d", oldIP, "-p", "tcp", "--dport", "443", "-j", "ACCEPT"},
+		{"-D", "INPUT", "-d", oldIP, "-p", "tcp", "--dport", "443", "-j", "ACCEPT"},
+	}
+	for _, port := range []string{"443", "80"} {
+		rules = append(rules, []string{"-t", "nat", "-D", "PREROUTING", "-i", "br0", "!", "-s", "10.15.11.81/32", "-d", oldIP + "/32", "-p", "tcp", "--dport", port, "-j", "DNAT", "--to-destination", "213.180.193.230:" + port})
+	}
+	for _, rule := range rules {
+		for i := 0; i < 16; i++ {
+			if exec.Command(ipt, rule...).Run() != nil {
+				break
+			}
+		}
+	}
+}
+
+func ensureFirewall() {
+	ipt := iptablesPath()
 	check := func(table string, args ...string) bool {
 		base := []string{}
 		if table != "" {
 			base = append(base, "-t", table)
 		}
-		base = append(base, "-C", "INPUT", "-d", "10.15.11.2", "-p", "tcp", "--dport", "443", "-j", "ACCEPT")
+		base = append(base, "-C", "INPUT", "-d", serviceIP, "-p", "tcp", "--dport", "443", "-j", "ACCEPT")
 		return exec.Command(ipt, base...).Run() == nil
 	}
 	add := func(table string) {
@@ -239,7 +264,7 @@ func ensureFirewall() {
 		if table != "" {
 			args = append(args, "-t", table)
 		}
-		args = append(args, "-I", "INPUT", "1", "-d", "10.15.11.2", "-p", "tcp", "--dport", "443", "-j", "ACCEPT")
+		args = append(args, "-I", "INPUT", "1", "-d", serviceIP, "-p", "tcp", "--dport", "443", "-j", "ACCEPT")
 		if err := exec.Command(ipt, args...).Run(); err != nil {
 			logger.Printf("firewall rule error (%s): %v", table, err)
 		} else {
@@ -253,13 +278,13 @@ func ensureFirewall() {
 		add("")
 	}
 	// Non-Max LAN clients must reach real Yandex even though DNS points
-	// quasar.yandex.net/.ru to our router IP 10.15.11.2.
+	// quasar.yandex.net/.ru to our router service IP.
 	for _, port := range []string{"443", "80"} {
-		cargs := []string{"-t", "nat", "-C", "PREROUTING", "-i", "br0", "!", "-s", "10.15.11.81/32", "-d", "10.15.11.2/32", "-p", "tcp", "--dport", port, "-j", "DNAT", "--to-destination", "213.180.193.230:" + port}
+		cargs := []string{"-t", "nat", "-C", "PREROUTING", "-i", "br0", "!", "-s", "10.15.11.81/32", "-d", serviceIP + "/32", "-p", "tcp", "--dport", port, "-j", "DNAT", "--to-destination", "213.180.193.230:" + port}
 		if exec.Command(ipt, cargs...).Run() == nil {
 			continue
 		}
-		iargs := []string{"-t", "nat", "-I", "PREROUTING", "1", "-i", "br0", "!", "-s", "10.15.11.81/32", "-d", "10.15.11.2/32", "-p", "tcp", "--dport", port, "-j", "DNAT", "--to-destination", "213.180.193.230:" + port}
+		iargs := []string{"-t", "nat", "-I", "PREROUTING", "1", "-i", "br0", "!", "-s", "10.15.11.81/32", "-d", serviceIP + "/32", "-p", "tcp", "--dport", port, "-j", "DNAT", "--to-destination", "213.180.193.230:" + port}
 		if err := exec.Command(ipt, iargs...).Run(); err != nil {
 			logger.Printf("nat bypass error (port %s): %v", port, err)
 		} else {
@@ -278,8 +303,8 @@ func firewallKeeper() {
 }
 
 func main() {
-	listen := flag.String("listen", "10.15.11.2:443", "TLS listen address")
-	httpListen := flag.String("http", "10.15.11.2:80", "HTTP listen address")
+	listen := flag.String("listen", "10.15.11.3:443", "TLS listen address")
+	httpListen := flag.String("http", "10.15.11.3:80", "HTTP listen address")
 	certPath := flag.String("cert", "/opt/etc/fakequasar/fullchain.pem", "certificate chain")
 	keyPath := flag.String("key", "/opt/etc/fakequasar/quasar-all.key", "private key")
 	syncPath := flag.String("sync", "/opt/etc/fakequasar/sync.json", "sync json file")
@@ -288,6 +313,12 @@ func main() {
 	up := flag.String("upstream", "", "ignored compatibility flag")
 	flag.Parse()
 	_ = up
+	if host, _, err := net.SplitHostPort(*listen); err == nil {
+		if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+			serviceIP = host
+		}
+	}
+	cleanupLegacyFirewall()
 	syncFile = *syncPath
 	modeFile = *modePath
 	tokenFile = *tokenPath

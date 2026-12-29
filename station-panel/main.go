@@ -38,6 +38,8 @@ var (
 	sdkDir     = flag.String("sdk-dir", "/data/data/com.yandex.io.sdk", "yandex io sdk data dir")
 )
 
+const fakequasarIP = "10.15.11.3"
+
 type panelConfig struct {
 	Password    string `json:"password"`
 	RouterToken string `json:"router_token,omitempty"`
@@ -316,13 +318,13 @@ func apiStatus(w http.ResponseWriter, r *http.Request) {
 	mem := readMem()
 	sel := fileString("/sys/fs/selinux/enforce")
 	ip, _ := runCmd(2*time.Second, "ip -4 addr show 2>/dev/null | grep 'inet ' | grep -v '127.0.0.1' | awk '{print $2}' | cut -d/ -f1 | head -1")
-	// OTA is blocked by fakequasar (DNS interception of quasar.yandex.net -> 10.15.11.2
+	// OTA is blocked by fakequasar (DNS interception of quasar.yandex.net -> 10.15.11.3
 	// plus check_updates/allow_update/ota path blocking), not by a UID rule: updaterapp
 	// UID 10034 is also used for yaosstore installs.
 	otaDNS := false
 	if ips, err := net.LookupHost("quasar.yandex.net"); err == nil {
 		for _, ip := range ips {
-			if ip == "10.15.11.2" {
+			if ip == fakequasarIP {
 				otaDNS = true
 			}
 		}
@@ -964,7 +966,7 @@ func setRouterMode(mode string) error {
 		return errors.New("router token not configured")
 	}
 	body, _ := json.Marshal(map[string]string{"mode": mode})
-	req, err := http.NewRequest(http.MethodPost, "https://10.15.11.2/__fakequasar/mode", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, "https://"+fakequasarIP+"/__fakequasar/mode", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

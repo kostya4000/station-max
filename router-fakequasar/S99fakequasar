@@ -6,7 +6,8 @@ BIN=/opt/bin/fakequasar
 CONF=/opt/etc/fakequasar
 LOG=/opt/var/log/fakequasar.log
 PID=/opt/var/run/fakequasar.pid
-IP=10.15.11.2
+IP=10.15.11.3
+OLD_IP=10.15.11.2
 
 setup_net() {
     i=0
@@ -15,6 +16,9 @@ setup_net() {
         sleep 1
         i=$((i+1))
     done
+    # Remove the legacy Fakequasar alias from the main router if present
+    # (10.15.11.2 is the Wi-Fi repeater, Fakequasar now lives on 10.15.11.3).
+    ip addr del $OLD_IP/24 dev br0 >/dev/null 2>&1 || true
     ip addr replace $IP/24 dev br0 >/dev/null 2>&1 || ip addr add $IP/24 dev br0 >/dev/null 2>&1 || true
     for d in quasar.yandex.net quasar.yandex.ru; do
         ndmc -c "no ip host $d" >/dev/null 2>&1 || true

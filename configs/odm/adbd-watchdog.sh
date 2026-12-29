@@ -41,7 +41,7 @@ setprop service.adb.tcp.port 5555
 apply_default_led_brightness
 
 ota_guard() {
-    # OTA block is enforced by fakequasar on the router (DNS quasar.yandex.net -> 10.15.11.2
+    # OTA block is enforced by fakequasar on the router (DNS quasar.yandex.net -> 10.15.11.3
     # + check_updates/allow_update/ota paths blocked) and by wiping OTA offer/cache here.
     # Do NOT reject updater UID 10034 network: yaosstore installs run through the same
     # com.yandex.launcher.updaterapp package (CDN app-store.dialogs.yandex.net).
