@@ -1177,7 +1177,7 @@ func audioPlayQueryMismatchCheck(userQuery string, r *response.TAliceResponsePro
 		return false, 0, 0, ""
 	}
 	clean, _ := stripMusicQueryPrefixes(userQuery)
-	if isGenericMusicQuery(clean) {
+	if isGenericMusicQuery(clean) || isGenericMusicRequest(userQuery) {
 		return false, 0, 0, ""
 	}
 	qTokens := significantTokens(strings.Fields(clean))
@@ -1228,6 +1228,41 @@ func isGenericMusicQuery(clean string) bool {
 		"что нибудь хорошее": true, "хиты": true, "новинки": true, "чарт": true, "рок": true, "рэп": true, "поп": true,
 	}
 	return generic[clean]
+}
+
+// isGenericMusicRequest recognizes playlist, mood, holiday and genre requests.
+// They are served by Yandex Music as a selection/radio; a mismatch with one
+// returned track must not trigger a SoundCloud substitution.
+func isGenericMusicRequest(rawQuery string) bool {
+	s := normFkCensorText(rawQuery)
+	if s == "" {
+		return true
+	}
+	for _, stem := range []string{"новогод", "рождеств", "праздничн"} {
+		if strings.Contains(s, stem) {
+			return true
+		}
+	}
+	hasPlaylistMarker := false
+	for _, marker := range []string{
+		"музыку", "музыка", "музыки", "музыкой",
+		"песни", "треки", "подборк", "плейлист", "радио",
+		"волну", "волна", "хиты", "новинки", "чарт",
+	} {
+		if strings.Contains(s, marker) {
+			hasPlaylistMarker = true
+			break
+		}
+	}
+	if !hasPlaylistMarker {
+		return false
+	}
+	for _, specific := range []string{"песню", "трек ", "трека ", "треков", "исполнител", "групп", "артист", "альбом", " от "} {
+		if strings.Contains(s, specific) {
+			return false
+		}
+	}
+	return true
 }
 
 func scTitleKeys(title, artist string) []string {
@@ -1677,6 +1712,28 @@ func (n *Native) endSoundCloudSession() {
 	n.mu.Unlock()
 }
 
+// playableTracks verifies that a candidate actually resolves to a playable
+// transcoding before we replace a Yandex response or start explicit playback.
+// Broken/removed SoundCloud uploads then fall back cleanly instead of leaving
+// the station in silence.
+func (s *SoundCloudClient) playableTracks(ctx context.Context, tracks []SoundCloudTrack, max int) []SoundCloudTrack {
+	if max <= 0 {
+		max = 3
+	}
+	out := make([]SoundCloudTrack, 0, max)
+	for _, tr := range tracks {
+		if len(out) >= max || ctx.Err() != nil {
+			break
+		}
+		if _, err := s.resolveStream(ctx, tr.ID); err != nil {
+			slog.Warn("soundcloud_candidate_unplayable", "track_id", tr.ID, "title", tr.DisplayTitle(), "error", err)
+			continue
+		}
+		out = append(out, tr)
+	}
+	return out
+}
+
 func (n *Native) startSoundCloudPlayback(p *nativeRequest, tracks []SoundCloudTrack, baseURL, reason string) {
 	if len(tracks) == 0 {
 		return
@@ -1765,6 +1822,9 @@ func (n *Native) maybePlaySoundCloudExplicit(p *nativeRequest, text string) bool
 	n.mu.Unlock()
 
 	tracks, err := n.SoundCloud.Search(p.ctx, text)
+	if err == nil && len(tracks) > 0 {
+		tracks = n.SoundCloud.playableTracks(p.ctx, tracks, 3)
+	}
 	if err != nil || len(tracks) == 0 {
 		slog.Warn("soundcloud_explicit_empty", "request", requestTag(p.id), "query", text, "error", err)
 		_ = n.sendCancel(p.ctx, p.id)

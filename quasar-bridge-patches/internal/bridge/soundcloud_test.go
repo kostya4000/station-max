@@ -131,6 +131,10 @@ func newMockSoundCloudServer(t *testing.T) (*httptest.Server, *SoundCloudClient)
 			_ = json.NewEncoder(w).Encode(map[string]any{"collection": items})
 		case "/media/hls/164407715":
 			_ = json.NewEncoder(w).Encode(map[string]any{"url": srv.URL + "/cdn/164407715/playlist.m3u8"})
+		case "/media/hls/12567292":
+			_ = json.NewEncoder(w).Encode(map[string]any{"url": srv.URL + "/cdn/12567292/playlist.m3u8"})
+		case "/cdn/12567292/playlist.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"" + srv.URL + "/cdn/164407715/init.mp4\"\n#EXTINF:10.0,\n" + srv.URL + "/cdn/164407715/seg0.m4s\n"))
 		case "/cdn/164407715/playlist.m3u8":
 			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"" + srv.URL + "/cdn/164407715/init.mp4\"\n#EXTINF:10.0,\n" + srv.URL + "/cdn/164407715/seg0.m4s\n#EXTINF:10.0,\n" + srv.URL + "/cdn/164407715/seg1.m4s\n"))
 		case "/cdn/164407715/init.mp4":
@@ -1323,6 +1327,26 @@ func TestAudioPlayMismatchTranslitArtist(t *testing.T) {
 			got, _, _, _ := audioPlayQueryMismatchCheck(tc.query, audioPlayResponseForTest(t, tc.title, tc.subtitle))
 			if got != tc.want {
 				t.Fatalf("shouldCheck=%v, want %v (query=%q title=%q subtitle=%q)", got, tc.want, tc.query, tc.title, tc.subtitle)
+			}
+		})
+	}
+}
+
+func TestAudioPlayMismatchSkipsGenericMoodAndPlaylistRequests(t *testing.T) {
+	cases := []string{
+		"Включи новогоднюю музыку",
+		"Включи музыку новогоднюю",
+		"Включи новогодние песни",
+		"Включи рождественскую музыку",
+		"Включи праздничную музыку",
+		"Включи музыку",
+		"Включи рок",
+	}
+	for _, query := range cases {
+		t.Run(query, func(t *testing.T) {
+			got, _, _, _ := audioPlayQueryMismatchCheck(query, audioPlayResponseForTest(t, "It's Beginning To Look A Lot Like Christmas", "Nick & Simon"))
+			if got {
+				t.Fatalf("generic music request %q must not trigger SoundCloud mismatch override", query)
 			}
 		})
 	}

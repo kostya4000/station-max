@@ -690,12 +690,16 @@ func (n *Native) Server(ctx context.Context, k websocket.MessageType, data []byt
 				}
 				tracks, err := n.SoundCloud.Search(p.ctx, query)
 				if err == nil && len(tracks) > 0 {
-					n.mu.Lock()
-					p.scChecking = false
-					p.scDeferred = nil
-					n.mu.Unlock()
-					n.startSoundCloudPlayback(p, tracks, baseURL, "refusal_or_open_search")
-					return
+					playable := n.SoundCloud.playableTracks(p.ctx, tracks, 3)
+					if len(playable) > 0 {
+						n.mu.Lock()
+						p.scChecking = false
+						p.scDeferred = nil
+						n.mu.Unlock()
+						n.startSoundCloudPlayback(p, playable, baseURL, "refusal_or_open_search")
+						return
+					}
+					slog.Warn("soundcloud_refusal_no_playable_track", "request", requestTag(p.id), "query", query)
 				}
 				if allowLLMFallback {
 					if resolver, ok := n.resolver.(FallbackResolver); ok {
@@ -785,13 +789,17 @@ func (n *Native) Server(ctx context.Context, k websocket.MessageType, data []byt
 				}
 				tracks, err := n.SoundCloud.Search(p.ctx, query)
 				if err == nil && len(tracks) > 0 && tracks[0].MatchTokens > yMatches {
-					n.mu.Lock()
-					p.scChecking = false
-					p.scDeferred = nil
-					n.mu.Unlock()
-					slog.Info("soundcloud_mismatch_override", "request", requestTag(p.id), "query", query, "yandex_title", yTitle, "sc_title", tracks[0].DisplayTitle())
-					n.startSoundCloudPlayback(p, tracks, baseURL, "mismatch_override")
-					return
+					playable := n.SoundCloud.playableTracks(p.ctx, tracks, 3)
+					if len(playable) > 0 {
+						n.mu.Lock()
+						p.scChecking = false
+						p.scDeferred = nil
+						n.mu.Unlock()
+						slog.Info("soundcloud_mismatch_override", "request", requestTag(p.id), "query", query, "yandex_title", yTitle, "sc_title", playable[0].DisplayTitle())
+						n.startSoundCloudPlayback(p, playable, baseURL, "mismatch_override")
+						return
+					}
+					slog.Warn("soundcloud_mismatch_no_playable_track", "request", requestTag(p.id), "query", query, "yandex_title", yTitle)
 				}
 				n.flushSoundCloudDeferred(p, k, origData)
 			})
