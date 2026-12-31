@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	response "github.com/freequasar/quasar-go-genproto/proto/alice/protos/api/alicekit/events/alice_response"
@@ -13,6 +14,7 @@ import (
 // The Yandex io.sdk MediaSession leaves title/artist empty, while the
 // audio_play directive contains metadata.title and metadata.subtitle.
 var nowPlayingPath = "/data/adb/ledd/now_playing"
+var nowPlayingDurationPath = "/data/adb/ledd/now_playing_duration"
 
 func nowPlayingDisplay(title, subtitle string) string {
 	title = strings.TrimSpace(title)
@@ -50,13 +52,39 @@ func writeNowPlayingFile(display string) {
 	}
 }
 
-func updateNowPlayingFromMeta(title, subtitle string) {
+func writeNowPlayingDuration(durationMS int64) {
+	content := ""
+	if durationMS > 0 {
+		content = strconv.FormatInt(durationMS, 10) + "\n"
+	}
+	dir := filepath.Dir(nowPlayingDurationPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		slog.Warn("now_playing_duration_mkdir_failed", "error", err)
+		return
+	}
+	tmp := nowPlayingDurationPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), 0644); err != nil {
+		slog.Warn("now_playing_duration_write_failed", "error", err)
+		return
+	}
+	_ = os.Chmod(tmp, 0644)
+	if err := os.Rename(tmp, nowPlayingDurationPath); err != nil {
+		slog.Warn("now_playing_duration_rename_failed", "error", err)
+	}
+}
+
+func updateNowPlayingFull(title, subtitle string, durationMS int64) {
 	display := nowPlayingDisplay(title, subtitle)
 	if display == "" {
 		return
 	}
 	writeNowPlayingFile(display)
-	slog.Info("now_playing", "display", display, "title", strings.TrimSpace(title), "subtitle", strings.TrimSpace(subtitle))
+	writeNowPlayingDuration(durationMS)
+	slog.Info("now_playing", "display", display, "title", strings.TrimSpace(title), "subtitle", strings.TrimSpace(subtitle), "duration_ms", durationMS)
+}
+
+func updateNowPlayingFromMeta(title, subtitle string) {
+	updateNowPlayingFull(title, subtitle, 0)
 }
 
 // ObserveNowPlaying updates the LED now-playing file from audio_play metadata
@@ -80,7 +108,22 @@ func ObserveNowPlaying(r *response.TAliceResponseProto) {
 			title, _ := meta["title"].(string)
 			subtitle, _ := meta["subtitle"].(string)
 			if strings.TrimSpace(title) != "" || strings.TrimSpace(subtitle) != "" {
-				updateNowPlayingFromMeta(title, subtitle)
+				var durationMS int64
+				if stream, ok := payload["stream"].(map[string]any); ok {
+					switch v := stream["duration_ms"].(type) {
+					case float64:
+						durationMS = int64(v)
+					case int64:
+						durationMS = v
+					case int:
+						durationMS = int64(v)
+					case string:
+						if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+							durationMS = n
+						}
+					}
+				}
+				updateNowPlayingFull(title, subtitle, durationMS)
 				return
 			}
 		}
@@ -90,6 +133,7 @@ func ObserveNowPlaying(r *response.TAliceResponseProto) {
 	}
 	if stop {
 		writeNowPlayingFile("")
+		writeNowPlayingDuration(0)
 		slog.Info("now_playing_cleared")
 	}
 }

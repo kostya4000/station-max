@@ -29,11 +29,15 @@ func TestNowPlayingDisplay(t *testing.T) {
 
 func TestObserveNowPlaying(t *testing.T) {
 	old := nowPlayingPath
-	nowPlayingPath = filepath.Join(t.TempDir(), "now_playing")
-	defer func() { nowPlayingPath = old }()
+	oldDur := nowPlayingDurationPath
+	dir := t.TempDir()
+	nowPlayingPath = filepath.Join(dir, "now_playing")
+	nowPlayingDurationPath = filepath.Join(dir, "now_playing_duration")
+	defer func() { nowPlayingPath = old; nowPlayingDurationPath = oldDur }()
 
 	payload, err := structpb.NewStruct(map[string]any{
 		"metadata": map[string]any{"title": "Трек", "subtitle": "Артист"},
+		"stream":   map[string]any{"duration_ms": 123456},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +56,10 @@ func TestObserveNowPlaying(t *testing.T) {
 	if string(data) != "Трек - Артист\n" {
 		t.Fatalf("now playing file = %q", data)
 	}
+	dur, err := os.ReadFile(nowPlayingDurationPath)
+	if err != nil || string(dur) != "123456\n" {
+		t.Fatalf("now playing duration = %q err=%v", dur, err)
+	}
 
 	stop := &response.TAliceResponseProto{Response: &response.TAliceResponseProto_TResponse{
 		Directives: []*directives.TDirective{{Name: "clear_queue"}},
@@ -63,5 +71,9 @@ func TestObserveNowPlaying(t *testing.T) {
 	}
 	if string(data) != "\n" {
 		t.Fatalf("cleared now playing file = %q", data)
+	}
+	dur, err = os.ReadFile(nowPlayingDurationPath)
+	if err != nil || string(dur) != "" {
+		t.Fatalf("cleared now playing duration = %q err=%v", dur, err)
 	}
 }

@@ -563,7 +563,7 @@ func apiApp(w http.ResponseWriter, r *http.Request) {
 var keyMap = map[string]int{
 	"up": 19, "down": 20, "left": 21, "right": 22, "ok": 23, "center": 23,
 	"back": 4, "home": 3, "menu": 82, "search": 84, "info": 165,
-	"play_pause": 85, "play": 126, "pause": 127, "next": 87, "prev": 88,
+	"play_pause": 85, "play": 126, "pause": 127, "stop": 86, "next": 87, "prev": 88,
 	"ff": 90, "rew": 89, "vol_up": 24, "vol_down": 25, "mute": 164,
 	"power": 26, "wakeup": 224, "sleep": 223, "del": 67, "tab": 61, "escape": 111,
 }
@@ -1471,6 +1471,7 @@ func main() {
 	api("/api/hdmi", apiHdmi)
 	api("/api/ledd", apiLedd)
 	api("/api/weather", apiWeather)
+	api("/api/player", apiPlayer)
 	api("/api/display", apiDisplay)
 	api("/api/blehid", apiBleHid)
 	api("/api/apps", apiApps)

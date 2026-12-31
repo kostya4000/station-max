@@ -162,6 +162,40 @@ pre{background:var(--pre-bg);border:1px solid var(--line);border-radius:10px;pad
 <main>
 <section id="tab-overview" class="tab active">
   <h2>Обзор</h2>
+  <div class="card" id="playerCard" style="margin-bottom:12px">
+    <div class="row between" style="align-items:flex-start;gap:12px">
+      <div style="min-width:0;flex:1">
+        <div class="label">Сейчас играет</div>
+        <div class="value" id="plTitle">Проверяю плеер…</div>
+        <div class="small-note" id="plArtist">—</div>
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:6px;flex:0 0 auto">
+        <span class="pill" id="plSource">Источник: —</span>
+        <span class="pill" id="plState">—</span>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px;gap:10px;flex-wrap:nowrap">
+      <span class="mono" id="plPos" style="min-width:46px;text-align:right">0:00</span>
+      <input id="plSeek" type="range" min="0" max="1000" step="1" value="0" disabled style="flex:1;min-width:120px;width:auto" oninput="plSeekInput(this.value)" onchange="plSeekCommit(this.value)">
+      <span class="mono" id="plDur" style="min-width:46px">—</span>
+    </div>
+    <div class="row" style="margin-top:10px;justify-content:center;gap:8px">
+      <button class="btn" id="plPrevBtn" onclick="playerAction('prev')" title="Предыдущий трек">⏮ Пред.</button>
+      <button class="btn" id="plRew30Btn" onclick="playerAction('seek_by',{offsetMs:-30000})" title="Назад на 30 секунд">−30 с</button>
+      <button class="btn" id="plRew10Btn" onclick="playerAction('seek_by',{offsetMs:-10000})" title="Назад на 10 секунд">−10 с</button>
+      <button class="btn primary" id="plPlayBtn" onclick="playerPlayPause()" style="min-width:120px">⏯ Play/Pause</button>
+      <button class="btn" id="plFf10Btn" onclick="playerAction('seek_by',{offsetMs:10000})" title="Вперёд на 10 секунд">+10 с</button>
+      <button class="btn" id="plFf30Btn" onclick="playerAction('seek_by',{offsetMs:30000})" title="Вперёд на 30 секунд">+30 с</button>
+      <button class="btn" id="plNextBtn" onclick="playerAction('next')" title="Следующий трек">⏭ След.</button>
+      <button class="btn danger" id="plStopBtn" onclick="playerAction('stop')" title="Остановить">⏹ Стоп</button>
+    </div>
+    <div class="row" style="margin-top:10px;gap:10px;flex-wrap:nowrap">
+      <span class="small-note" style="min-width:92px">Громкость музыки:</span>
+      <input id="plVol" type="range" min="0" max="100" step="1" value="60" style="flex:1;min-width:120px;width:auto;padding:0" oninput="this.dataset.touched='1';$('plVolVal').textContent=this.value+'%'" onchange="playerSetVolume(this.value)">
+      <span class="mono" id="plVolVal" style="min-width:42px;text-align:right">—</span>
+    </div>
+    <div class="small-note" id="plHint" style="margin-top:8px;margin-bottom:0">Загрузка данных плеера…</div>
+  </div>
   <div class="grid" id="statusGrid"></div>
   <div class="divider"></div>
   <div class="row between" style="margin-bottom:10px">
@@ -248,6 +282,7 @@ pre{background:var(--pre-bg);border:1px solid var(--line);border-radius:10px;pad
         <div class="remote-row">
           <button class="btn" onclick="key('play')">▶ Play</button>
           <button class="btn" onclick="key('pause')">⏸ Pause</button>
+          <button class="btn" onclick="key('stop')">⏹ Stop</button>
           <button class="btn" onclick="key('del')">⌫ Delete</button>
         </div>
         <p class="small-note">Также работает клавиатура: стрелки, Enter, Backspace, Space, PgUp/PgDn (громкость), M (mute), H (home), Esc (back).</p>
@@ -876,6 +911,7 @@ async function api(path, opts={}){
   return data;
 }
 let appStarted=false, statusTimer=null, metricsTimer=null, lastMetrics=null, lastRoomcal=null, metricsCapacity=150, bhTimer=null, lastBleHid=null, bhMapBuilt=false, bhMapTouched=false, bhMapJson='';
+let playerState=null, playerPosAt=0, playerSeekDragging=false, playerLoading=false, playerActionBusy=false, playerTimer=null, playerTickTimer=null;
 let hdmiState={enabled:false, connected:false, busy:false};
 let displayMode='charlotte', displayBusy=false;
 let lastLedd=null, leddTimer=null;
@@ -886,6 +922,7 @@ function startApp(){
   syncLLMKeys();
   loadStatus(); loadHdmi(); loadLed(); statusTimer=setInterval(loadStatus, 5000); loadConfigData();
   loadMetrics(); metricsTimer=setInterval(loadMetrics, 2000);
+  loadPlayer(true); playerTimer=setInterval(()=>{ if($('tab-overview').classList.contains('active')) loadPlayer(true); }, 2000); playerTickTimer=setInterval(playerTick, 500);
   bhTimer=setInterval(()=>{ if($('tab-blehid').classList.contains('active')) loadBleHid(true); }, 2000);
   leddTimer=setInterval(()=>{ if($('tab-ledd').classList.contains('active')) loadLedd(true); }, 2000);
 }
@@ -897,7 +934,7 @@ async function doLogin(){
 }
 async function doLogout(){
   try{ await post('/api/logout',{}); }catch(e){}
-  appStarted=false; if(statusTimer){ clearInterval(statusTimer); statusTimer=null; } if(metricsTimer){ clearInterval(metricsTimer); metricsTimer=null; } if(bhTimer){ clearInterval(bhTimer); bhTimer=null; } if(leddTimer){ clearInterval(leddTimer); leddTimer=null; }
+  appStarted=false; if(statusTimer){ clearInterval(statusTimer); statusTimer=null; } if(metricsTimer){ clearInterval(metricsTimer); metricsTimer=null; } if(bhTimer){ clearInterval(bhTimer); bhTimer=null; } if(leddTimer){ clearInterval(leddTimer); leddTimer=null; } if(playerTimer){ clearInterval(playerTimer); playerTimer=null; } if(playerTickTimer){ clearInterval(playerTickTimer); playerTickTimer=null; }
   $('loginPass').value=''; $('loginError').textContent=''; showLogin();
 }
 function post(path, obj){ return api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}); }
@@ -914,7 +951,7 @@ document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='config') loadBridgeConfig();
   if(b.dataset.tab==='prompts') loadConfigData();
   if(b.dataset.tab==='logs') loadLog();
-  if(b.dataset.tab==='overview') setTimeout(loadMetrics, 30);
+  if(b.dataset.tab==='overview'){ setTimeout(loadMetrics, 30); loadPlayer(true); }
 });
 function fmtUptime(s){ s=Math.floor(s||0); const d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60); return (d?d+'д ':'')+h+'ч '+m+'м'; }
 function pill(v){ return v? '<span class="pill ok">OK</span>' : '<span class="pill bad">нет</span>'; }
@@ -1271,6 +1308,131 @@ async function bhSaveMap(){
     renderBlehid(d);
     toast('Назначение кнопок сохранено','ok');
   }catch(e){ toast('Ошибка сохранения: '+e.message,'err'); }
+}
+function fmtPlayerTime(ms){
+  ms = Math.max(0, Math.round(Number(ms) || 0));
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  if(h > 0) return h + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  return m + ':' + String(s).padStart(2,'0');
+}
+function playerCurrentPos(){
+  if(!playerState) return 0;
+  let pos = Number(playerState.positionMs) || 0;
+  if(playerState.playing){
+    const sp = Number(playerState.speed) || 1;
+    pos += Math.max(0, Date.now() - playerPosAt) * sp;
+  }
+  const dur = Number(playerState.durationMs) || 0;
+  if(dur > 0 && pos > dur) pos = dur;
+  return Math.max(0, pos);
+}
+function playerTick(){
+  if(!playerState || !$('tab-overview').classList.contains('active')) return;
+  const pos = playerCurrentPos();
+  const pe = $('plPos'); if(pe) pe.textContent = fmtPlayerTime(pos);
+  if(!playerSeekDragging){
+    const se = $('plSeek');
+    const dur = Number(playerState.durationMs) || 0;
+    if(se && dur > 0){ se.value = Math.max(0, Math.min(1000, Math.round(pos / dur * 1000))); }
+  }
+}
+function renderPlayer(d){
+  if(!d) return;
+  playerState = d; playerPosAt = Date.now();
+  const has = !!d.hasSession;
+  const title = d.title || (has ? 'Название не передано' : 'Ничего не играет');
+  const subParts = [];
+  if(d.artist) subParts.push(d.artist);
+  if(d.album) subParts.push(d.album);
+  if(!subParts.length && d.package) subParts.push(d.package);
+  const te=$('plTitle'); if(te) te.textContent = title;
+  const ae=$('plArtist'); if(ae) ae.textContent = subParts.join(' · ') || (has ? '—' : 'Запустите музыку или видео на станции');
+  const src=$('plSource'); if(src){ src.textContent = 'Источник: ' + (d.app || d.package || '—'); src.title = d.package || ''; src.className = 'pill' + (has ? ' ok' : ''); }
+  const st=$('plState');
+  if(st){
+    st.textContent = d.stateLabel || (has ? '—' : 'Нет активного плеера');
+    st.className = 'pill ' + (d.playing ? 'ok' : (has ? 'warn' : ''));
+  }
+  const playBtn=$('plPlayBtn');
+  if(playBtn){ playBtn.textContent = d.playing ? '⏸ Пауза' : '▶ Play'; playBtn.disabled = !has; }
+  ['plPrevBtn','plRew30Btn','plRew10Btn','plFf10Btn','plFf30Btn','plNextBtn','plStopBtn'].forEach(id=>{ const b=$(id); if(b) b.disabled = !has; });
+  const dur = Number(d.durationMs) || 0;
+  const se=$('plSeek');
+  if(se){
+    se.disabled = !(has && dur > 0);
+    if(!playerSeekDragging && dur > 0) se.value = Math.max(0, Math.min(1000, Math.round((Number(d.positionMs)||0) / dur * 1000)));
+    if(!playerSeekDragging && dur <= 0) se.value = 0;
+  }
+  const de=$('plDur'); if(de) de.textContent = dur > 0 ? fmtPlayerTime(dur) : '—';
+  const pos = playerCurrentPos();
+  const pe=$('plPos'); if(pe) pe.textContent = fmtPlayerTime(pos);
+  const vol=$('plVol'), vv=$('plVolVal');
+  if(vol){
+    const vmax = Number(d.volumeMax) || 100;
+    vol.max = vmax;
+    if(vol.dataset.touched !== '1'){
+      vol.value = Number(d.volume) || 0;
+      if(vv) vv.textContent = Math.round((Number(d.volume)||0) / vmax * 100) + '%';
+    }
+  }
+  const hint=$('plHint');
+  if(hint){
+    if(d.error) hint.textContent = 'Ошибка: ' + d.error;
+    else if(!has) hint.textContent = 'Активный медиаплеер не найден. Запустите Яндекс Музыку, Trendy, SmartTube или другой плеер.';
+    else if(d.package === 'com.promodj.trendy') hint.textContent = 'Управление Trendy: прямые broadcast-команды, включая точную перемотку.';
+    else hint.textContent = 'Управление активным медиаплеером: ' + (d.app || d.package) + ' · перемотка шагами ±10 с.';
+  }
+}
+async function loadPlayer(quiet){
+  if(playerLoading) return;
+  playerLoading=true;
+  try{ const d = await api('/api/player'); renderPlayer(d); }
+  catch(e){
+    const h=$('plHint'); if(h) h.textContent='Ошибка плеера: '+e.message;
+    if(!quiet){ toast('Ошибка плеера: '+e.message,'err'); }
+  }finally{ playerLoading=false; }
+}
+async function playerAction(action, extra){
+  if(playerActionBusy) return null;
+  playerActionBusy=true;
+  try{
+    const body = Object.assign({action:action}, extra || {});
+    const d = await post('/api/player', body);
+    renderPlayer(d);
+    if(action==='next' || action==='prev' || action==='seek' || action==='seek_by'){
+      setTimeout(()=>loadPlayer(true), 450);
+    }
+    return d;
+  }catch(e){ toast(e.message,'err'); loadPlayer(true); return null; }
+  finally{ playerActionBusy=false; }
+}
+function playerPlayPause(){
+  if(!playerState) return;
+  playerAction(playerState.playing ? 'pause' : 'play');
+}
+function plSeekInput(v){
+  playerSeekDragging = true;
+  if(playerState && playerState.durationMs > 0){
+    const pe=$('plPos'); if(pe) pe.textContent = fmtPlayerTime(playerState.durationMs * Number(v) / 1000);
+  }
+}
+function plSeekCommit(v){
+  playerSeekDragging = false;
+  if(!playerState || !(playerState.durationMs > 0)) return;
+  const target = Math.round(playerState.durationMs * Number(v) / 1000);
+  playerAction('seek', {positionMs: target});
+}
+async function playerSetVolume(v){
+  const vol=$('plVol');
+  try{
+    const d = await post('/api/player', {action:'volume', level: parseInt(v,10)});
+    if(vol) vol.dataset.touched='';
+    renderPlayer(d);
+  }catch(e){
+    if(vol) vol.dataset.touched='';
+    toast(e.message,'err'); loadPlayer(true);
+  }
 }
 async function loadStatus(){
   try{

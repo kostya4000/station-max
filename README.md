@@ -164,7 +164,7 @@ station_max/
 │   ├── internal/bridge/                # SoundCloud, LAMPA, TTS pacing, промты, FkCensor...
 │   └── internal/llm/                   # OpenCode/OpenAI клиент с service headers
 ├── station-panel/                      # Веб-панель управления (Go, :8080)
-│   ├── main.go, index.html, *.go       # API, UI, метрики, LED, BLE, roomcal, HDMI, погода
+│   ├── main.go, player.go, index.html, *.go # API, UI, плеер, метрики, LED, BLE, roomcal, HDMI, погода
 │   ├── start-panel.sh
 │   └── station-panel-arm64             # Готовый ARM64-бинарник
 ├── station-ledd/                       # LED-матрица/кольцо/VU/часы/анимации (C, ARM64)
@@ -626,7 +626,8 @@ ssh -p 2222 root@<STATION_IP> 'chmod 755 /odm/bin/station-panel /odm/bin/start-p
 
 | Раздел | Назначение | API |
 |---|---|---|
-| **Обзор / Ресурсы** | Прошивка, SELinux, uptime, порты, память, `/data`, статус моста/OTA, графики CPU/RAM/температуры за 5 минут | `GET /api/status`, `GET /api/metrics` |
+| **Обзор / Ресурсы** | Прошивка, SELinux, uptime, порты, память, `/data`, статус моста/OTA, графики CPU/RAM/температуры за 5 минут; карточка **«Сейчас играет»** | `GET /api/status`, `GET /api/metrics`, `GET /api/player` |
+| **Сейчас играет / плеер** | Активный медиаплеер из `dumpsys media_session` + `now_playing`: приложение-источник, название, исполнитель, альбом, состояние, позиция/длительность, прогресс; управление Play/Pause, Prev/Next, Stop, перемотка ±10/30 с, громкость музыки; для Trendy — прямые broadcast-команды и точная перемотка, для остальных — системные медиа-клавиши (перемотка шагами по 10 с); в «Пульте» добавлена кнопка Stop | `GET/POST /api/player` (`action`: `play`, `pause`, `play_pause`, `prev`, `next`, `stop`, `seek`, `seek_by`, `volume`, `refresh`) |
 | **Пульт** | D-pad, OK/Back/Home/Menu, громкость/mute, Play/Pause, перемотка, запуск SmartTube/Zona/LazyMedia/LAMPA/настроек, клавиатура | `POST /api/key`, `GET /api/apps`, `POST /api/app` |
 | **Пульт Bluetooth** | Статус адаптера/моста/пульта, заряд пульта, подключение/переподключение, запуск/остановка моста, редактор карты кнопок, журнал | `GET/POST /api/blehid` (`connect`, `start`, `stop`, `save_mapping`) |
 | **Приложения** | Список пакетов, запуск/остановка/удаление, загрузка и установка APK | `GET /api/apps`, `POST /api/app`, `POST /api/apps/install` |
@@ -638,6 +639,12 @@ ssh -p 2222 root@<STATION_IP> 'chmod 755 /odm/bin/station-panel /odm/bin/start-p
 | **LLM и API** | Два блока (`llm.json`): выбор провайдера (OpenCode Go / Gemini / Gemini-прокси :20128 / OpenAI / xAI / DeepSeek / OpenRouter / Ollama / LM Studio / другой), URL/модель/тип API/ключ/лимиты/`chat_parameters`, проверка подключения (chat_completions и responses), сохранение с перезапуском моста | `GET/POST /api/config`, `POST /api/config/save`, `POST /api/llm/test` |
 | **Конфиг моста / Промпты** | Редактирование `config.json`, `podskazhi.txt`, `slysh.txt` с валидацией и бэкапами | `GET/POST /api/config/save`, `POST /api/prompts/save` |
 | **Логи** | `bridge.log`, `conversations.jsonl`, `autostart.log`, `logcat` | `GET /api/logs` |
+
+### Плеер и API `/api/player`
+
+Карточка **«Сейчас играет»** в разделе «Обзор» автоматически опрашивает `GET /api/player` (раз в 2 с, только пока открыт обзор) и показывает источник, название, исполнителя, альбом, состояние, позицию/длительность, прогресс-бар и громкость музыки. Источник выбирается из `dumpsys media_session`: приоритет у пакета из блока `Audio playback (lastly played comes first)`, затем у играющей/буферизующей сессии, медиа-кнопки и паузы; пустые Bluetooth-сессии (`state=null`) игнорируются. Для Яндекса (`com.yandex.io.sdk`) пустые metadata дополняются из `/data/adb/ledd/now_playing` и `/data/adb/ledd/now_playing_duration` (файлы пишет Quasar Bridge), для Trendy — из `/data/data/com.promodj.trendy/files/playback.json` при пустых metadata. Позиция играющей сессии экстраполируется по `speed` и времени с момента `updated` (elapsedRealtime), поэтому прогресс не «замирает» между опросами.
+
+`POST /api/player` принимает JSON: `{"action":"seek_by","offsetMs":-10000}`, `{"action":"seek","positionMs":60000}`, `{"action":"volume","level":40}`; действия `play`, `pause`, `play_pause`, `prev`, `next`, `stop`, `refresh` дополнительных полей не требуют. Ответ — обновлённый статус плеера (как у `GET`). Для Trendy команды идут через `am broadcast` в `VoiceCommandReceiver` (`TOGGLE`/`PAUSE`/`RESUME`/`NEXT`/`PREV`/`STOP`/`SEEK --ei seek_ms`), для остальных приложений — через `input keyevent` (85 — play/pause и возобновление, 127 — пауза, 86 — стоп, 87/88 — треки, 89/90 — перемотка ±10 с; для `play` из паузы используется 85, потому что Яндекс Музыка игнорирует `KEYCODE_MEDIA_PLAY` 126). Абсолютная перемотка для таких приложений приблизительная, шагами по 10 с. Громкость читается из `dumpsys audio` (быстро, без запуска Java на каждом опросе), а меняется через `media volume --stream 3 --set <0..100>`.
 
 Дополнительно: `POST /api/login`, `POST /api/logout`, `GET /api/session`. Панель также обновляет погоду для LED-часов «Погода» (основной источник — Open-Meteo, запасной — yr.no / MET Norway; кэш `/data/station-panel/weather.json`, настройки города в `/data/station-panel/weather_location.json`) и следит за `bridge.log`, передавая фазы голоса штатной Алисы в `station-ledd` (`alice_state.go`). Веб-раздел ассистента Charlotte в панель не входит.
 
@@ -889,7 +896,7 @@ scp -P 2222 station-audio-share/audio_policy_configuration.xml root@<STATION_IP>
 
 ### Метаданные Яндекс Музыки и других плееров для LED-экрана
 
-В `quasar-bridge-patches/internal/bridge/now_playing.go` добавлен разбор `audio_play` директив из ответов Алисы: из `metadata.title` и `metadata.subtitle` формируется строка `Название - Исполнитель` и атомарно пишется в `/data/adb/ledd/now_playing` (режим 0644). Это работает для обычных треков Яндекс Музыки, а также для локальных треков FkCensor/SoundCloud, которые мост запускает сам. При `clear_queue`/`audio_stop` файл очищается. `station-ledd` использует этот файл только когда активна медиасессия Яндекса с пустым `description` и включён переключатель `yandex_vis`; для Trendy и других приложений берётся их собственный `MediaSession` description. `GET /status` ledd теперь возвращает поля `yandexVis`, `mediaPlayingYandex`, `mediaPlayingOther` и актуальный `track`.
+В `quasar-bridge-patches/internal/bridge/now_playing.go` добавлен разбор `audio_play` директив из ответов Алисы: из `metadata.title` и `metadata.subtitle` формируется строка `Название - Исполнитель` и атомарно пишется в `/data/adb/ledd/now_playing` (режим 0644), а из `stream.duration_ms` — длительность трека в `/data/adb/ledd/now_playing_duration` (используется веб-панелью для прогресс-бара и перемотки). Это работает для обычных треков Яндекс Музыки, а также для локальных треков FkCensor/SoundCloud, которые мост запускает сам. При `clear_queue`/`audio_stop` файлы очищаются. `station-ledd` использует этот файл только когда активна медиасессия Яндекса с пустым `description` и включён переключатель `yandex_vis`; для Trendy и других приложений берётся их собственный `MediaSession` description. `GET /status` ledd теперь возвращает поля `yandexVis`, `mediaPlayingYandex`, `mediaPlayingOther` и актуальный `track`.
 
 ### Trendy: голосовое включение жанров и управление плеером
 
