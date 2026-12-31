@@ -180,13 +180,14 @@ func TestParseStreamMusicVolume(t *testing.T) {
 
 func TestNormalizePlayerCoverURL(t *testing.T) {
 	cases := map[string]string{
-		"https://avatars.mds.yandex.net/cover.jpg": "https://avatars.mds.yandex.net/cover.jpg",
-		"//avatars.mds.yandex.net/cover.jpg":       "https://avatars.mds.yandex.net/cover.jpg",
-		"  http://example.test/a.png\n":            "http://example.test/a.png",
-		"javascript:alert(1)":                      "",
-		"data:image/png;base64,AAAA":               "",
-		"/relative/cover.jpg":                      "",
-		"":                                         "",
+		"https://avatars.mds.yandex.net/cover.jpg":                            "https://avatars.mds.yandex.net/cover.jpg",
+		"//avatars.mds.yandex.net/cover.jpg":                                  "https://avatars.mds.yandex.net/cover.jpg",
+		"avatars.yandex.net/get-music-content/103235/f76c2f52.a.6905464-1/%%": "https://avatars.yandex.net/get-music-content/103235/f76c2f52.a.6905464-1/400x400",
+		"  http://example.test/a.png\n":                                       "http://example.test/a.png",
+		"javascript:alert(1)":                                                 "",
+		"data:image/png;base64,AAAA":                                          "",
+		"/relative/cover.jpg":                                                 "",
+		"":                                                                    "",
 	}
 	for raw, want := range cases {
 		if got := normalizePlayerCoverURL(raw); got != want {

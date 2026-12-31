@@ -251,8 +251,17 @@ func normalizePlayerCoverURL(raw string) string {
 	if raw == "" {
 		return ""
 	}
+	// Yandex Music returns size-less avatar paths such as
+	// "avatars.yandex.net/get-music-content/.../%%" without a scheme.
+	raw = strings.ReplaceAll(raw, "%%", "400x400")
+	lower := strings.ToLower(raw)
 	if strings.HasPrefix(raw, "//") {
 		raw = "https:" + raw
+	} else if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		if u, err := neturl.Parse(raw); err != nil || u.Scheme != "" {
+			return ""
+		}
+		raw = "https://" + raw
 	}
 	u, err := neturl.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
