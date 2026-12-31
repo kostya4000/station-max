@@ -1776,7 +1776,7 @@ func (n *Native) startSoundCloudPlayback(p *nativeRequest, tracks []SoundCloudTr
 
 	dir, err := n.SoundCloud.MakeAudioPlayDirective(first, streamID, baseURL)
 	if err == nil {
-		updateNowPlayingFull(first.Title, first.Artist, first.DurationMS)
+		updateNowPlayingFull(first.Title, first.Artist, first.DurationMS, first.ArtworkURL)
 	}
 	if err != nil {
 		n.discardSound(p)

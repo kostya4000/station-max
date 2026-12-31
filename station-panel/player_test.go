@@ -45,14 +45,20 @@ func TestParseAudioPlaybackPackage(t *testing.T) {
 
 func TestParseMediaSessionsYandexFallback(t *testing.T) {
 	dir := t.TempDir()
-	oldNP, oldDur := nowPlayingPath, nowPlayingDurPath
+	oldNP, oldDur, oldCover := nowPlayingPath, nowPlayingDurPath, nowPlayingCoverPath
 	nowPlayingPath = filepath.Join(dir, "now_playing")
 	nowPlayingDurPath = filepath.Join(dir, "now_playing_duration")
-	defer func() { nowPlayingPath, nowPlayingDurPath = oldNP, oldDur }()
+	nowPlayingCoverPath = filepath.Join(dir, "now_playing_cover")
+	defer func() {
+		nowPlayingPath, nowPlayingDurPath, nowPlayingCoverPath = oldNP, oldDur, oldCover
+	}()
 	if err := os.WriteFile(nowPlayingPath, []byte("Wonderful Life - Hurts\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(nowPlayingDurPath, []byte("305200\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nowPlayingCoverPath, []byte("//avatars.mds.yandex.net/cover.jpg\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	dump := `  Sessions Stack - have 3 sessions:
@@ -79,6 +85,9 @@ func TestParseMediaSessionsYandexFallback(t *testing.T) {
 	if s.Title != "Wonderful Life" || s.Artist != "Hurts" || s.DurationMS != 305200 {
 		t.Fatalf("fallback metadata = %#v", s)
 	}
+	if s.CoverURL != "https://avatars.mds.yandex.net/cover.jpg" {
+		t.Fatalf("fallback cover = %q", s.CoverURL)
+	}
 	if s.App != "Яндекс Музыка / Алиса" || s.State != "playing" {
 		t.Fatalf("display fields = %#v", s)
 	}
@@ -89,7 +98,7 @@ func TestParseMediaSessionsTrendyFallback(t *testing.T) {
 	old := trendyPlaybackPath
 	trendyPlaybackPath = filepath.Join(dir, "playback.json")
 	defer func() { trendyPlaybackPath = old }()
-	if err := os.WriteFile(trendyPlaybackPath, []byte(`{"index":0,"tracks":[{"title":"Fallback Track","artist":"Fallback Artist","duration":201}]}`), 0644); err != nil {
+	if err := os.WriteFile(trendyPlaybackPath, []byte(`{"index":0,"tracks":[{"title":"Fallback Track","artist":"Fallback Artist","duration":201,"cover":"https://cdn.example/cover.jpg"}]}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	dump := `  Sessions Stack - have 1 sessions:
@@ -104,7 +113,7 @@ func TestParseMediaSessionsTrendyFallback(t *testing.T) {
 		t.Fatalf("sessions = %#v", sessions)
 	}
 	s := sessions[0]
-	if s.Title != "Fallback Track" || s.Artist != "Fallback Artist" || s.DurationMS != 201000 {
+	if s.Title != "Fallback Track" || s.Artist != "Fallback Artist" || s.DurationMS != 201000 || s.CoverURL != "https://cdn.example/cover.jpg" {
 		t.Fatalf("trendy fallback = %#v", s)
 	}
 	if s.PositionMS != 42000 {
@@ -166,5 +175,22 @@ func TestParseStreamMusicVolume(t *testing.T) {
 	}
 	if _, _, ok := parseStreamMusicVolume("- STREAM_ALARM:\n   Current: 2 (speaker): 5\n"); ok {
 		t.Fatal("alarm stream must not match")
+	}
+}
+
+func TestNormalizePlayerCoverURL(t *testing.T) {
+	cases := map[string]string{
+		"https://avatars.mds.yandex.net/cover.jpg": "https://avatars.mds.yandex.net/cover.jpg",
+		"//avatars.mds.yandex.net/cover.jpg":       "https://avatars.mds.yandex.net/cover.jpg",
+		"  http://example.test/a.png\n":            "http://example.test/a.png",
+		"javascript:alert(1)":                      "",
+		"data:image/png;base64,AAAA":               "",
+		"/relative/cover.jpg":                      "",
+		"":                                         "",
+	}
+	for raw, want := range cases {
+		if got := normalizePlayerCoverURL(raw); got != want {
+			t.Errorf("normalizePlayerCoverURL(%q) = %q; want %q", raw, got, want)
+		}
 	}
 }

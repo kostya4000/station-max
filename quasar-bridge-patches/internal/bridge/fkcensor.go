@@ -1309,7 +1309,7 @@ func (n *Native) prepareFkCensorPlaybackAtOffset(p *nativeRequest, track FkCenso
 	if err != nil {
 		return err
 	}
-	updateNowPlayingFromMeta(track.Title, strings.Join(track.Artists, ", "))
+	updateNowPlayingFull(track.Title, strings.Join(track.Artists, ", "), track.DurationMS, track.CoverURL)
 	format := cExtractFormatFromDirective(dir)
 	req := sound.Request{
 		URL:      n.FkCensor.LocalTrackURL(baseURL, track.ID, format),
@@ -1877,7 +1877,7 @@ func (n *Native) prepareQueueItemPlaybackAtOffset(p *nativeRequest, item playabl
 	if err != nil {
 		return err
 	}
-	updateNowPlayingFromMeta(item.Title, item.Subtitle)
+	updateNowPlayingFull(item.Title, item.Subtitle, item.DurationMS, item.Artwork)
 	var extra []*soundDirective
 	if item.Source == queueSourceSoundCloud {
 		extra = []*soundDirective{makeSoundCloudNextDirective(resolvedStreamID, item.TrackID)}

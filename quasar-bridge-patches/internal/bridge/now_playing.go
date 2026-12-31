@@ -15,6 +15,7 @@ import (
 // audio_play directive contains metadata.title and metadata.subtitle.
 var nowPlayingPath = "/data/adb/ledd/now_playing"
 var nowPlayingDurationPath = "/data/adb/ledd/now_playing_duration"
+var nowPlayingCoverPath = "/data/adb/ledd/now_playing_cover"
 
 func nowPlayingDisplay(title, subtitle string) string {
 	title = strings.TrimSpace(title)
@@ -73,18 +74,38 @@ func writeNowPlayingDuration(durationMS int64) {
 	}
 }
 
-func updateNowPlayingFull(title, subtitle string, durationMS int64) {
+func writeNowPlayingCover(coverURL string) {
+	coverURL = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(coverURL, "\n", " "), "\r", " "))
+	content := ""
+	if coverURL != "" {
+		content = coverURL + "\n"
+	}
+	dir := filepath.Dir(nowPlayingCoverPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		slog.Warn("now_playing_cover_mkdir_failed", "error", err)
+		return
+	}
+	tmp := nowPlayingCoverPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(content), 0644); err != nil {
+		slog.Warn("now_playing_cover_write_failed", "error", err)
+		return
+	}
+	_ = os.Chmod(tmp, 0644)
+	if err := os.Rename(tmp, nowPlayingCoverPath); err != nil {
+		slog.Warn("now_playing_cover_rename_failed", "error", err)
+	}
+}
+
+func updateNowPlayingFull(title, subtitle string, durationMS int64, coverURL string) {
 	display := nowPlayingDisplay(title, subtitle)
 	if display == "" {
 		return
 	}
+	coverURL = strings.TrimSpace(coverURL)
 	writeNowPlayingFile(display)
 	writeNowPlayingDuration(durationMS)
-	slog.Info("now_playing", "display", display, "title", strings.TrimSpace(title), "subtitle", strings.TrimSpace(subtitle), "duration_ms", durationMS)
-}
-
-func updateNowPlayingFromMeta(title, subtitle string) {
-	updateNowPlayingFull(title, subtitle, 0)
+	writeNowPlayingCover(coverURL)
+	slog.Info("now_playing", "display", display, "title", strings.TrimSpace(title), "subtitle", strings.TrimSpace(subtitle), "duration_ms", durationMS, "has_cover", coverURL != "")
 }
 
 // ObserveNowPlaying updates the LED now-playing file from audio_play metadata
@@ -107,6 +128,7 @@ func ObserveNowPlaying(r *response.TAliceResponseProto) {
 			meta, _ := payload["metadata"].(map[string]any)
 			title, _ := meta["title"].(string)
 			subtitle, _ := meta["subtitle"].(string)
+			coverURL, _ := meta["art_image_url"].(string)
 			if strings.TrimSpace(title) != "" || strings.TrimSpace(subtitle) != "" {
 				var durationMS int64
 				if stream, ok := payload["stream"].(map[string]any); ok {
@@ -123,7 +145,7 @@ func ObserveNowPlaying(r *response.TAliceResponseProto) {
 						}
 					}
 				}
-				updateNowPlayingFull(title, subtitle, durationMS)
+				updateNowPlayingFull(title, subtitle, durationMS, coverURL)
 				return
 			}
 		}
@@ -134,6 +156,7 @@ func ObserveNowPlaying(r *response.TAliceResponseProto) {
 	if stop {
 		writeNowPlayingFile("")
 		writeNowPlayingDuration(0)
+		writeNowPlayingCover("")
 		slog.Info("now_playing_cleared")
 	}
 }

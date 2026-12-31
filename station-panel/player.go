@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -20,9 +21,10 @@ const (
 )
 
 var (
-	nowPlayingPath     = "/data/adb/ledd/now_playing"
-	nowPlayingDurPath  = "/data/adb/ledd/now_playing_duration"
-	trendyPlaybackPath = "/data/data/com.promodj.trendy/files/playback.json"
+	nowPlayingPath      = "/data/adb/ledd/now_playing"
+	nowPlayingDurPath   = "/data/adb/ledd/now_playing_duration"
+	nowPlayingCoverPath = "/data/adb/ledd/now_playing_cover"
+	trendyPlaybackPath  = "/data/data/com.promodj.trendy/files/playback.json"
 
 	rePlayerMediaButton = regexp.MustCompile(`Media button session is ([^/\s]+)/`)
 	rePlayerSessionHdr  = regexp.MustCompile(`^\s{4}\S.*\(userId=\d+\)\s*$`)
@@ -37,6 +39,7 @@ type playerSessionInfo struct {
 	Title       string  `json:"title,omitempty"`
 	Artist      string  `json:"artist,omitempty"`
 	Album       string  `json:"album,omitempty"`
+	CoverURL    string  `json:"coverUrl,omitempty"`
 	State       string  `json:"state"`
 	StateCode   int     `json:"stateCode"`
 	StateLabel  string  `json:"stateLabel"`
@@ -58,6 +61,7 @@ type playerStatus struct {
 	Title      string              `json:"title,omitempty"`
 	Artist     string              `json:"artist,omitempty"`
 	Album      string              `json:"album,omitempty"`
+	CoverURL   string              `json:"coverUrl,omitempty"`
 	State      string              `json:"state,omitempty"`
 	StateCode  int                 `json:"stateCode"`
 	StateLabel string              `json:"stateLabel,omitempty"`
@@ -242,24 +246,49 @@ func readNowPlayingDurationMS() int64 {
 	return n
 }
 
-func readTrendyPlaybackFallback() (title, artist string, durMS int64) {
+func normalizePlayerCoverURL(raw string) string {
+	raw = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", ""), "\n", ""))
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "//") {
+		raw = "https:" + raw
+	}
+	u, err := neturl.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.String()
+}
+
+func readNowPlayingCoverURL() string {
+	return normalizePlayerCoverURL(readSmallText(nowPlayingCoverPath))
+}
+
+func readTrendyPlaybackFallback() (title, artist string, durMS int64, coverURL string) {
 	b, err := os.ReadFile(trendyPlaybackPath)
 	if err != nil {
-		return "", "", 0
+		return "", "", 0, ""
 	}
 	var snap struct {
 		Index  int `json:"index"`
 		Tracks []struct {
-			Title    string `json:"title"`
-			Artist   string `json:"artist"`
-			Duration int    `json:"duration"`
+			Title      string `json:"title"`
+			Artist     string `json:"artist"`
+			Duration   int    `json:"duration"`
+			Cover      string `json:"cover"`
+			CoverLarge string `json:"coverLarge"`
 		} `json:"tracks"`
 	}
 	if json.Unmarshal(b, &snap) != nil || snap.Index < 0 || snap.Index >= len(snap.Tracks) {
-		return "", "", 0
+		return "", "", 0, ""
 	}
 	tr := snap.Tracks[snap.Index]
-	return strings.TrimSpace(tr.Title), strings.TrimSpace(tr.Artist), int64(tr.Duration) * 1000
+	cover := strings.TrimSpace(tr.CoverLarge)
+	if cover == "" {
+		cover = strings.TrimSpace(tr.Cover)
+	}
+	return strings.TrimSpace(tr.Title), strings.TrimSpace(tr.Artist), int64(tr.Duration) * 1000, normalizePlayerCoverURL(cover)
 }
 
 func parseMediaSessions(dump string, uptimeMS int64) []playerSessionInfo {
@@ -331,9 +360,12 @@ func parseMediaSessions(dump string, uptimeMS int64) []playerSessionInfo {
 			if s.DurationMS <= 0 {
 				s.DurationMS = readNowPlayingDurationMS()
 			}
+			if s.CoverURL == "" {
+				s.CoverURL = readNowPlayingCoverURL()
+			}
 		}
 		if s.Package == playerTrendyPkg {
-			t, a, d := readTrendyPlaybackFallback()
+			t, a, d, c := readTrendyPlaybackFallback()
 			if s.Title == "" {
 				s.Title = t
 			}
@@ -342,6 +374,9 @@ func parseMediaSessions(dump string, uptimeMS int64) []playerSessionInfo {
 			}
 			if s.DurationMS <= 0 {
 				s.DurationMS = d
+			}
+			if s.CoverURL == "" {
+				s.CoverURL = c
 			}
 		}
 		out = append(out, s)
@@ -496,6 +531,7 @@ func buildPlayerStatusFromDump(dump string, uptimeMS int64) playerStatus {
 	st.Title = sel.Title
 	st.Artist = sel.Artist
 	st.Album = sel.Album
+	st.CoverURL = sel.CoverURL
 	st.State = sel.State
 	st.StateCode = sel.StateCode
 	st.StateLabel = sel.StateLabel
