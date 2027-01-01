@@ -99,6 +99,7 @@ h2{font-size:20px;margin:2px 0 14px}h3{font-size:15px;margin:0 0 10px}
 .player-volume-label{flex:0 0 auto;white-space:nowrap}
 .player-volume input[type=range]{flex:1;min-width:0;width:auto;padding:0}
 .player-volume .mono{flex:0 0 42px;text-align:right}
+.ts-item{display:inline-flex;align-items:center;gap:4px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .row.between{justify-content:space-between}
 button.btn{background:var(--btn-bg);border:1px solid var(--btn-border);color:var(--text);border-radius:9px;padding:8px 13px;cursor:pointer;font-size:13px;font-weight:550}
@@ -578,6 +579,28 @@ pre{background:var(--pre-bg);border:1px solid var(--line);border-radius:10px;pad
     <p class="small-note" style="margin-bottom:0">Выбор сохраняется после перезагрузки. <b>Анимации</b> — экран и кольцо ведёт station-ledd: в покое выбранные часы, а во время запросов к Алисе (включая «подскажи» и «слышь») — анимации «Слушает / Думает / Говорит». Голос и навыки Алисы не меняются. <b>Штатная Алиса</b> — экран и кольцо ведёт штатный интерфейс Алисы, station-ledd останавливается.</p>
   </div>
   <div class="grid" id="ldStatusGrid"></div>
+  <div class="card" style="margin-top:12px" id="timerSoundCard">
+    <h3>Мелодия таймера и будильника</h3>
+    <div class="row between" style="align-items:flex-start;margin-bottom:8px">
+      <div>
+        <div class="small-note">Сейчас выбрано</div>
+        <div class="value" id="tsActive">Загрузка…</div>
+        <div class="small-note" id="tsCustomInfo" style="margin-top:3px"></div>
+      </div>
+      <button class="btn small" id="tsStopPreview" onclick="tsStopPreview()" style="display:none">⏹ Остановить</button>
+    </div>
+    <div class="small-note" style="margin-bottom:6px">Штатная мелодия</div>
+    <div class="row" id="tsStandardRow" style="margin-bottom:10px"></div>
+    <div class="small-note" style="margin-bottom:6px">5 готовых вариантов</div>
+    <div class="row" id="tsPresets" style="margin-bottom:10px"></div>
+    <div class="small-note" style="margin-bottom:6px">Свой файл — WAV, MP3, OGG/OPUS или M4A, до 10 МБ</div>
+    <div class="row" id="tsCustomRow" style="margin-bottom:8px"></div>
+    <div class="row" style="align-items:center;gap:8px">
+      <input type="file" id="tsUpload" accept=".wav,.mp3,.ogg,.opus,.m4a,.aac,audio/*" style="max-width:320px">
+      <button class="btn primary" id="tsUploadBtn" onclick="tsUploadCustom()">Загрузить и выбрать</button>
+    </div>
+    <p class="small-note" style="margin:8px 0 0">Мелодия применяется к следующему звонку таймера или будильника штатной Алисы (звук <code>timer.wav</code> на станции). Штатная мелодия сохраняется в резервной копии и всегда доступна для возврата.</p>
+  </div>
   <div class="card" style="margin-top:12px">
     <h3>Яндекс Музыка</h3>
     <label class="row" style="gap:6px;margin-bottom:6px"><input type="checkbox" id="ldYandexVis" style="width:auto" onchange="ldYandexVisToggle(this.checked)"> <span>Название трека и эквалайзер при воспроизведении Яндекс Музыки</span></label>
@@ -950,12 +973,13 @@ let playerState=null, playerPosAt=0, playerSeekDragging=false, playerLoading=fal
 let hdmiState={enabled:false, connected:false, busy:false};
 let displayMode='charlotte', displayBusy=false;
 let lastLedd=null, leddTimer=null;
+let tsSoundData=null, tsSoundBusy=false, tsPreviewAudio=null, tsPreviewUrl=null;
 function showLogin(){ $('loginOverlay').style.display='flex'; setTimeout(()=>{ const el=$('loginPass'); if(el) el.focus(); },50); }
 function hideLogin(){ $('loginOverlay').style.display='none'; }
 function startApp(){
   if(appStarted) return; appStarted=true; hideLogin();
   syncLLMKeys();
-  loadStatus(); loadHdmi(); loadLed(); statusTimer=setInterval(loadStatus, 5000); loadConfigData();
+  loadStatus(); loadHdmi(); loadLed(); statusTimer=setInterval(loadStatus, 5000); loadConfigData(); loadTimerSound(true);
   loadMetrics(); metricsTimer=setInterval(loadMetrics, 2000);
   loadPlayer(true); playerTimer=setInterval(()=>{ if($('tab-overview').classList.contains('active')) loadPlayer(true); }, 2000); playerTickTimer=setInterval(playerTick, 500);
   bhTimer=setInterval(()=>{ if($('tab-blehid').classList.contains('active')) loadBleHid(true); }, 2000);
@@ -981,7 +1005,8 @@ document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='blehid') loadBleHid();
   if(b.dataset.tab==='stream') loadStream();
   if(b.dataset.tab==='roomcal') loadRoomcal();
-  if(b.dataset.tab==='ledd'){ loadLedd(); loadDisplayMode(true); loadWeather(true); }
+  if(b.dataset.tab==='ledd'){ loadLedd(); loadDisplayMode(true); loadWeather(true); loadTimerSound(true); }
+  else tsStopPreview();
   if(b.dataset.tab==='llm') loadConfigData();
   if(b.dataset.tab==='config') loadBridgeConfig();
   if(b.dataset.tab==='prompts') loadConfigData();
@@ -1655,6 +1680,86 @@ function logAutoToggle(){
   if($('logAuto').checked){ logTimer = setInterval(loadLog, 3000); } else { clearInterval(logTimer); logTimer=null; }
 }
 function escHtml(s){ return String(s===undefined||s===null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function tsFormatSize(n){ n=Number(n)||0; if(n>=1048576) return (n/1048576).toFixed(1)+' МБ'; if(n>=1024) return Math.round(n/1024)+' КБ'; return n+' Б'; }
+function renderTimerSound(d){
+  tsSoundData=d||{};
+  const active=d.active||'standard';
+  const a=$('tsActive'); if(a) a.textContent=d.activeLabel||'—';
+  const ci=$('tsCustomInfo');
+  if(ci){
+    if(d.custom) ci.textContent='Загружен свой файл: '+d.custom.name+' · '+tsFormatSize(d.custom.size)+' · '+(String(d.custom.kind||'').toUpperCase()||'audio');
+    else ci.textContent='Свой файл ещё не загружен';
+  }
+  const std=$('tsStandardRow');
+  if(std) std.innerHTML=`<span class="ts-item"><button class="btn ${active==='standard'?'primary':''}" onclick="tsApplySound('standard')">Штатная мелодия</button><button class="btn small" onclick="tsPreviewSound('standard')" title="Прослушать">▶</button></span>`;
+  const pre=$('tsPresets');
+  if(pre) pre.innerHTML=(d.presets||[]).map(p=>{
+    const id='preset:'+p.id;
+    return `<span class="ts-item"><button class="btn ${active===id?'primary':''}" onclick="tsApplySound('preset','${escHtml(p.id)}')">${escHtml(p.name)}</button><button class="btn small" onclick="tsPreviewSound('${id}')" title="Прослушать">▶</button></span>`;
+  }).join('');
+  const cr=$('tsCustomRow');
+  if(cr){
+    if(d.custom) cr.innerHTML=`<span class="ts-item"><button class="btn ${active==='custom'?'primary':''}" onclick="tsApplySound('custom')">Свой файл: ${escHtml(d.custom.name)}</button><button class="btn small" onclick="tsPreviewSound('custom')" title="Прослушать">▶</button></span>`;
+    else cr.innerHTML='<span class="small-note">Свой файл ещё не загружен</span>';
+  }
+}
+async function loadTimerSound(quiet){
+  try{ const d=await api('/api/timer-sound'); renderTimerSound(d); }
+  catch(e){ const a=$('tsActive'); if(a) a.textContent='Ошибка загрузки'; if(!quiet) toast('Ошибка мелодии таймера: '+e.message,'err'); }
+}
+async function tsApplySound(action, id){
+  if(tsSoundBusy) return;
+  tsSoundBusy=true;
+  try{
+    const body = action==='preset' ? {action:'preset',id:id} : {action:action};
+    const d=await post('/api/timer-sound', body);
+    renderTimerSound(d);
+    toast('Мелодия таймера: '+d.activeLabel,'ok');
+  }catch(e){ toast('Ошибка мелодии таймера: '+e.message,'err'); }
+  finally{ tsSoundBusy=false; }
+}
+async function tsUploadCustom(){
+  const inp=$('tsUpload');
+  const f=inp && inp.files && inp.files[0];
+  if(!f){ toast('Сначала выберите аудиофайл','err'); return; }
+  if(tsSoundBusy) return;
+  const maxMB=(tsSoundData && tsSoundData.maxUploadMB) || 10;
+  if(f.size > maxMB*1024*1024){ toast('Файл больше '+maxMB+' МБ','err'); return; }
+  tsSoundBusy=true;
+  const btn=$('tsUploadBtn'); if(btn) btn.disabled=true;
+  try{
+    const fd=new FormData(); fd.append('file', f, f.name);
+    const d=await api('/api/timer-sound/upload',{method:'POST',body:fd});
+    renderTimerSound(d);
+    if(inp) inp.value='';
+    toast('Своя мелодия загружена и выбрана','ok');
+  }catch(e){ toast('Ошибка загрузки: '+e.message,'err'); }
+  finally{ tsSoundBusy=false; if(btn) btn.disabled=false; }
+}
+function tsStopPreview(){
+  if(tsPreviewAudio){ try{ tsPreviewAudio.pause(); }catch(e){} tsPreviewAudio=null; }
+  if(tsPreviewUrl){ try{ URL.revokeObjectURL(tsPreviewUrl); }catch(e){} tsPreviewUrl=null; }
+  const b=$('tsStopPreview'); if(b) b.style.display='none';
+}
+async function tsPreviewSound(id){
+  tsStopPreview();
+  try{
+    const res=await fetch('/api/timer-sound/preview?id='+encodeURIComponent(id),{credentials:'same-origin'});
+    if(!res.ok){
+      let msg='HTTP '+res.status; try{ const j=await res.json(); if(j.error) msg=j.error; }catch(e){}
+      throw new Error(msg);
+    }
+    const blob=await res.blob();
+    tsPreviewUrl=URL.createObjectURL(blob);
+    const a=new Audio(tsPreviewUrl);
+    tsPreviewAudio=a;
+    a.onended=tsStopPreview;
+    a.onerror=()=>{ tsStopPreview(); toast('Не удалось воспроизвести мелодию','err'); };
+    const sb=$('tsStopPreview'); if(sb) sb.style.display='';
+    await a.play();
+  }catch(e){ tsStopPreview(); toast('Ошибка прослушивания: '+e.message,'err'); }
+}
+
 function ldClockName(c){ return {classic:'Классические', aquarium:'Аквариум', charlotte:'Перекидные', weather:'Погода'}[c]||c||'—'; }
 function ldWeatherPeriodLabel(sec){ sec=Number(sec)||0; if(sec>0 && sec%60===0) return (sec/60)+' мин'; return sec+' с'; }
 function ldVisName(v){ return {bars:'Столбики', dots:'Точки', mirror:'Зеркало', wave:'Волна', charlotte:'Шарлотта танцует'}[v]||v||'—'; }

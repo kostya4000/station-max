@@ -1445,6 +1445,8 @@ func main() {
 		_ = savePanelConfigLocked()
 	}
 	panelMu.Unlock()
+	initTimerSoundPaths(*dataDir, *sdkDir)
+	timerSoundInit()
 	go hdmiRestoreOnStart()
 	go startLedAutoLoop()
 	go startAliceStateWatcher()
@@ -1472,6 +1474,9 @@ func main() {
 	api("/api/ledd", apiLedd)
 	api("/api/weather", apiWeather)
 	api("/api/player", apiPlayer)
+	api("/api/timer-sound", apiTimerSound)
+	api("/api/timer-sound/upload", apiTimerSoundUpload)
+	api("/api/timer-sound/preview", apiTimerSoundPreview)
 	api("/api/display", apiDisplay)
 	api("/api/blehid", apiBleHid)
 	api("/api/apps", apiApps)
