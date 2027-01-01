@@ -103,10 +103,16 @@ void render_timer_matrix(MatrixFrame frame, int rem_sec, int total_sec,
         b = rem_sec % 60;
     }
     if (a > 99) a = 99;
-    char txt[16];
+    /* Draw both digit groups at fixed x positions and blink only the colon:
+       replacing ':' (1px wide) with a space (2px wide) used to shift the
+       seconds digits one pixel left/right twice per second. */
+    char left[8], right[8];
+    snprintf(left, sizeof(left), "%02d", a);
+    snprintf(right, sizeof(right), "%02d", b);
     int colon_on = ((t_ms / 500ULL) % 2ULL) == 0;
-    snprintf(txt, sizeof(txt), colon_on ? "%02d:%02d" : "%02d %02d", a, b);
-    draw_text_5px_clipped(frame, txt, 3, 4, 0, MATRIX_W - 1, 250);
+    draw_text_5px_clipped(frame, left, 3, 4, 0, MATRIX_W - 1, 250);
+    if (colon_on) draw_text_5px_clipped(frame, ":", 11, 4, 0, MATRIX_W - 1, 250);
+    draw_text_5px_clipped(frame, right, 13, 4, 0, MATRIX_W - 1, 250);
 
     if (kind == 2) {
         draw_text_5px_clipped(frame, "Z", 21, 0, 18, MATRIX_W - 1, 140);
