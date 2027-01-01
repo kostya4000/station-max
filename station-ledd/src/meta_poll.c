@@ -180,13 +180,17 @@ void *meta_thread(void *arg) {
     while (g_running) {
         poll_media_session();
         poll_audio_media_active();
-        poll_alice_alarms(now_ms());
         if (boot_ticks < 30) boot_ticks++; /* no Charlotte app on this station */
         if (++ticks >= 60) {
             ticks = 0;
             refresh_utc_offset();
         }
-        for (int i = 0; i < 10 && g_running; i++) usleep(100000);
+        for (int i = 0; i < 10 && g_running; i++) {
+            usleep(100000);
+            /* Keep the timer aligned to wall-clock second boundaries and
+               detect a new/ringing/cleared timer within ~100 ms. */
+            poll_alice_alarms(now_ms());
+        }
     }
     return NULL;
 }

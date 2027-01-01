@@ -26,7 +26,7 @@
 
 #define ALICE_ALARMS_PATH "/data/data/com.yandex.io.sdk/files/data/alarms.dat"
 #define ALARMS_BUF_SIZE 65536
-#define TIMER_RING_GRACE_SEC 180
+#define TIMER_RING_GRACE_MS (180LL * 1000LL)
 #define TIMER_MAX_DURATION_SEC (7 * 86400)
 
 enum {
@@ -37,7 +37,8 @@ enum {
 
 typedef struct {
     int state;
-    int remaining_sec; /* active: seconds left; ringing: seconds since fire */
+    int remaining_sec;     /* active: seconds left (ceil); ringing: seconds since fire */
+    int64_t remaining_ms;  /* active: ms left; ringing: ms since fire */
     int total_sec;
     char id[80];
 } AlarmFileInfo;
@@ -80,7 +81,7 @@ static int skip_field(const uint8_t *buf, size_t len, size_t *pos, int wire) {
     }
 }
 
-static void parse_alarm_entry(const uint8_t *buf, size_t len, int64_t now_sec,
+static void parse_alarm_entry(const uint8_t *buf, size_t len, int64_t now_ms,
                               AlarmFileInfo *best_active, AlarmFileInfo *best_ringing) {
     uint64_t start = 0, dur3 = 0, dur4 = 0, start2 = 0;
     int have_start = 0;
@@ -114,27 +115,30 @@ static void parse_alarm_entry(const uint8_t *buf, size_t len, int64_t now_sec,
     if (duration == 0 || duration > TIMER_MAX_DURATION_SEC) return;
     uint64_t base = have_start ? start : start2;
     if (base == 0) return;
-    int64_t rem = (int64_t)(base + duration) - now_sec;
-    if (rem > 0) {
-        if (best_active->state != ALARM_FILE_ACTIVE || rem < best_active->remaining_sec) {
+    int64_t fire_ms = (int64_t)((base + duration) * 1000ULL);
+    int64_t rem_ms = fire_ms - now_ms;
+    if (rem_ms > 0) {
+        if (best_active->state != ALARM_FILE_ACTIVE || rem_ms < best_active->remaining_ms) {
             best_active->state = ALARM_FILE_ACTIVE;
-            best_active->remaining_sec = (int)rem;
+            best_active->remaining_ms = rem_ms;
+            best_active->remaining_sec = (int)((rem_ms + 999LL) / 1000LL);
             best_active->total_sec = (int)duration;
             snprintf(best_active->id, sizeof(best_active->id), "%s", id);
         }
     } else {
-        int age = (int)(-rem);
-        if (age <= TIMER_RING_GRACE_SEC &&
-            (best_ringing->state != ALARM_FILE_RINGING || age < best_ringing->remaining_sec)) {
+        int64_t age_ms = -rem_ms;
+        if (age_ms <= TIMER_RING_GRACE_MS &&
+            (best_ringing->state != ALARM_FILE_RINGING || age_ms < best_ringing->remaining_ms)) {
             best_ringing->state = ALARM_FILE_RINGING;
-            best_ringing->remaining_sec = age;
+            best_ringing->remaining_ms = age_ms;
+            best_ringing->remaining_sec = (int)(age_ms / 1000LL);
             best_ringing->total_sec = (int)duration;
             snprintf(best_ringing->id, sizeof(best_ringing->id), "%s", id);
         }
     }
 }
 
-static int parse_alarm_file(const uint8_t *buf, size_t len, int64_t now_sec,
+static int parse_alarm_file(const uint8_t *buf, size_t len, int64_t now_ms,
                             AlarmFileInfo *out) {
     memset(out, 0, sizeof(*out));
     out->state = ALARM_FILE_NONE;
@@ -144,9 +148,9 @@ static int parse_alarm_file(const uint8_t *buf, size_t len, int64_t now_sec,
     memset(&active, 0, sizeof(active));
     memset(&ringing, 0, sizeof(ringing));
     active.state = ALARM_FILE_NONE;
-    active.remaining_sec = 0x7fffffff;
+    active.remaining_ms = 0x7fffffffffffffffLL;
     ringing.state = ALARM_FILE_NONE;
-    ringing.remaining_sec = 0x7fffffff;
+    ringing.remaining_ms = 0x7fffffffffffffffLL;
 
     int entries = 0;
     size_t pos = 0;
@@ -158,7 +162,7 @@ static int parse_alarm_file(const uint8_t *buf, size_t len, int64_t now_sec,
         if (field == 4 && wire == 2) {
             uint64_t n = 0;
             if (!read_varint(buf, len, &pos, &n) || n > len - pos) return -1;
-            parse_alarm_entry(buf + pos, (size_t)n, now_sec, &active, &ringing);
+            parse_alarm_entry(buf + pos, (size_t)n, now_ms, &active, &ringing);
             pos += (size_t)n;
             entries++;
         } else if (!skip_field(buf, len, &pos, wire)) {
@@ -169,6 +173,12 @@ static int parse_alarm_file(const uint8_t *buf, size_t len, int64_t now_sec,
     if (ringing.state == ALARM_FILE_RINGING) *out = ringing;
     else if (active.state == ALARM_FILE_ACTIVE) *out = active;
     return 0;
+}
+
+static int64_t realtime_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
 void poll_alice_alarms(uint64_t t_ms) {
@@ -201,9 +211,9 @@ void poll_alice_alarms(uint64_t t_ms) {
     }
     logged_invalid = 0;
 
-    int64_t now_sec = (int64_t)time(NULL);
+    int64_t now_wall_ms = realtime_ms();
     AlarmFileInfo info;
-    if (parse_alarm_file(buf, len, now_sec, &info) != 0) {
+    if (parse_alarm_file(buf, len, now_wall_ms, &info) != 0) {
         if (!logged_invalid) {
             log_msg("alice timer file ignored: invalid protobuf (%zu bytes)", len);
             logged_invalid = 1;
@@ -219,7 +229,13 @@ void poll_alice_alarms(uint64_t t_ms) {
         g_state.timer_kind = 0;
         g_state.timer_total_sec = info.total_sec;
         g_state.timer_rem_sec = info.remaining_sec;
-        g_state.timer_sync_ms = t_ms;
+        /* Anchor the countdown to the wall-clock second boundary so the
+           state snapshot decrements exactly when the real second changes,
+           regardless of poll jitter (otherwise seconds jump/stick). */
+        int phase_ms = (int)(now_wall_ms % 1000LL);
+        if (phase_ms < 0) phase_ms += 1000;
+        uint64_t sync_ms = (t_ms >= (uint64_t)phase_ms) ? (t_ms - (uint64_t)phase_ms) : 0;
+        g_state.timer_sync_ms = sync_ms;
         g_state.timer_peek_until_ms = 0;
         g_state.timer_file_owned = 1;
     } else if (info.state == ALARM_FILE_RINGING) {
