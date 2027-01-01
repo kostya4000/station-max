@@ -45,6 +45,9 @@ void apply_timer_controls(const char *body, uint64_t t_ms) {
     if (g_state.timer_active && !prev_active) {
         g_state.timer_peek_until_ms = t_ms + 6000ULL;
     }
+    if (touched) {
+        g_state.timer_file_owned = 0;
+    }
     if (!g_state.timer_active && !g_state.timer_ringing && touched) {
         g_state.timer_rem_sec = 0;
         g_state.timer_peek_until_ms = 0;

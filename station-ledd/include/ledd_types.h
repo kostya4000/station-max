@@ -115,6 +115,7 @@ typedef struct {
     int timer_rem_sec;
     uint64_t timer_sync_ms;
     uint64_t timer_peek_until_ms;
+    int timer_file_owned;   /* 1 = timer state comes from stock io.sdk alarms.dat */
     int night_mode;
     int night_matrix_off;
     int weather_valid;

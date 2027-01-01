@@ -47,6 +47,8 @@ void handle_http_status(int cfd) {
     int media_playing_other, media_playing_yandex, yandex_vis;
     int bt_pair, bt_conn, audio_sustained, audio_media_stream;
     int weather_periodic, weather_period_sec, weather_duration_sec;
+    int timer_active, timer_ringing, timer_kind, timer_total_sec, timer_rem_sec;
+    uint64_t timer_sync_ms;
     uint64_t last_audio_ms;
     float audio_rms;
     CharlotteState ch_state;
@@ -56,6 +58,7 @@ void handle_http_status(int cfd) {
     char track[256], track_esc[512];
     char bt_dev[128], bt_dev_esc[256];
 
+    uint64_t now_t = now_ms();
     pthread_mutex_lock(&g_state.mtx);
     vol = g_state.vol_level;
     mic_muted = g_state.mic_muted;
@@ -82,6 +85,12 @@ void handle_http_status(int cfd) {
     audio_rms = g_state.audio_rms;
     bt_pair = g_state.bt_pairing;
     bt_conn = g_state.bt_connected;
+    timer_active = g_state.timer_active;
+    timer_ringing = g_state.timer_ringing;
+    timer_kind = g_state.timer_kind;
+    timer_total_sec = g_state.timer_total_sec;
+    timer_rem_sec = g_state.timer_rem_sec;
+    timer_sync_ms = g_state.timer_sync_ms;
     snprintf(track, sizeof(track), "%s", g_state.track);
     snprintf(bt_dev, sizeof(bt_dev), "%s", g_state.bt_device);
     pthread_mutex_unlock(&g_state.mtx);
@@ -89,7 +98,10 @@ void handle_http_status(int cfd) {
     json_escape_str(track, track_esc, sizeof(track_esc));
     json_escape_str(bt_dev, bt_dev_esc, sizeof(bt_dev_esc));
 
-    uint64_t now_t = now_ms();
+    if (timer_active && timer_sync_ms > 0 && now_t > timer_sync_ms) {
+        int elapsed = (int)((now_t - timer_sync_ms) / 1000ULL);
+        timer_rem_sec = (elapsed < timer_rem_sec) ? (timer_rem_sec - elapsed) : 0;
+    }
     int audio_live = (last_audio_ms > 0) && ((now_t - last_audio_ms) < 1500ULL);
     int vu_active = media_playing || audio_media_stream || audio_sustained || audio_live;
     char resp[3072];
@@ -103,7 +115,9 @@ void handle_http_status(int cfd) {
         "\"charlotteState\":\"%s\","
         "\"btPairing\":%s,\"btConnected\":%s,\"btDevice\":\"%s\","
         "\"yandexVis\":%s,\"mediaPlayingYandex\":%s,\"mediaPlayingOther\":%s,"
-        "\"weatherPeriodic\":%s,\"weatherPeriodSec\":%d,\"weatherDurationSec\":%d}",
+        "\"weatherPeriodic\":%s,\"weatherPeriodSec\":%d,\"weatherDurationSec\":%d,"
+        "\"timerActive\":%s,\"timerRinging\":%s,\"timerKind\":%d,"
+        "\"timerRemSec\":%d,\"timerTotalSec\":%d}",
         vol, VOL_STEPS, mic_muted ? "true" : "false", media_playing ? "true" : "false",
         vu_active ? "true" : "false", (double)audio_rms,
         audio_sustained ? "true" : "false", audio_media_stream ? "true" : "false",
@@ -115,7 +129,9 @@ void handle_http_status(int cfd) {
         bt_pair ? "true" : "false", bt_conn ? "true" : "false", bt_dev_esc,
         yandex_vis ? "true" : "false", media_playing_yandex ? "true" : "false",
         media_playing_other ? "true" : "false",
-        weather_periodic ? "true" : "false", weather_period_sec, weather_duration_sec);
+        weather_periodic ? "true" : "false", weather_period_sec, weather_duration_sec,
+        timer_active ? "true" : "false", timer_ringing ? "true" : "false", timer_kind,
+        timer_rem_sec, timer_total_sec);
     send_http_json(cfd, 200, "OK", resp);
 }
 

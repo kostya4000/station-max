@@ -156,8 +156,10 @@ void state_take_snapshot(uint64_t t_ms, int vol_chibi_busy, RenderSnapshot *out)
         rem = (elapsed_s < rem) ? (rem - elapsed_s) : 0;
     }
     out->timer_rem_sec = rem;
-    out->timer_show = out->timer_ringing
-            || (out->timer_active && (rem <= 60 || t_ms < g_state.timer_peek_until_ms));
+    /* Show the countdown for the whole active timer, not only in the last
+       minute or during the short peek window: when stock Alice sets a timer
+       while the LED daemon owns the display, this is the only countdown. */
+    out->timer_show = out->timer_ringing || out->timer_active;
     out->weather_valid = g_state.weather_valid;
     out->weather_temp = g_state.weather_temp;
     out->weather_code = g_state.weather_code;

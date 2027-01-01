@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "ledd_alarm.h"
 #include "ledd_config.h"
 #include "ledd_input.h"
 #include "ledd_meta.h"
@@ -175,9 +176,11 @@ void *meta_thread(void *arg) {
     (void)arg;
     int ticks = 0, boot_ticks = 0;
     refresh_utc_offset();
+    poll_alice_alarms(now_ms());
     while (g_running) {
         poll_media_session();
         poll_audio_media_active();
+        poll_alice_alarms(now_ms());
         if (boot_ticks < 30) boot_ticks++; /* no Charlotte app on this station */
         if (++ticks >= 60) {
             ticks = 0;
